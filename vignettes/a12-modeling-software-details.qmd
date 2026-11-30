@@ -24,3 +24,7 @@ The reference covers independent and correlated IID coefficients, parent-specifi
 It also explains the rationale and computational trade-offs for separate and experimental jointly collapsed IID sampling, the `collapse_iid` control, and the joint sparse algebra and covariance updates.
 
 The document is intended for readers who want implementation-level detail beyond the user-facing examples. It is most useful when checking how a model formula maps to the latent process representation, how the collapsed sampler is constructed, or how recovery and prediction use the sampled parameters and retained process draws.
+
+## Time indexing
+
+`ar1()` and the default `time_model = "ar1"` in `car_time()` and `dagar_time()` treat successive distinct fitted times as one step apart. The areal space-time terms also offer `time_model = "exp"`, which uses the actual numeric time gaps. The technical reference explains both conventions and illustrates their difference for unequally spaced surveys.

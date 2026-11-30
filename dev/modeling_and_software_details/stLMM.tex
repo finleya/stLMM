@@ -518,7 +518,7 @@ The corresponding determinant contribution is
 \end{equation}
 In the implementation this edge case is implicit: the same determinant calculation is used and the $(q_k-1)\log(1-\phi^2)$ term vanishes when $q_k=1$.
 
-The latent support is the sorted unique fitted time support. Repeated fitted rows at the same time share one latent node. Prediction follows this fitted ordered-support convention: the current implementation treats the support as an ordered AR1 chain rather than as continuous-time gaps in the numeric time values. Thus $\phi$ is a one-step correlation on the sorted support, not a per-unit-time correlation. Unequally spaced values such as years $\{2000,2005,2010\}$ and $\{2000,2001,2002\}$ have the same AR1 graph structure once sorted.
+The latent support is the sorted set of unique time values in the fitting data. Repeated fitted rows at the same time share one latent node. Writing these values as $t_1<\cdots<t_T$, the prior correlation between positions $i$ and $j$ is $\phi^{|i-j|}$. Thus the lag counts positions in the ordered support; the numerical gaps between time values do not enter this correlation, and absent intermediate time values are not inserted automatically. For example, fitted years $\{2000,2001,2005\}$ and $\{2000,2001,2002\}$ give the same AR1 correlation structure. Prediction follows this fitted ordered-support convention.
 
 \subsection{CAR terms}
 \index{CAR}
@@ -652,7 +652,7 @@ The latent support is the graph area support. Internally, DAGAR precision assemb
 \index{temporal precision}
 \index{time_model@\texttt{time\_model}}
 
-The \texttt{car\_time()} and \texttt{dagar\_time()} terms use the same scale-free temporal precision options. For \texttt{time\_model = "ar1"}, $\widetilde{\bQ}_{\mathrm{time}}$ is the ordered-support AR1 precision with parameter $\phi$. This is the same lattice AR1 convention used by \texttt{ar1()}: $\phi$ is a one-step correlation on the sorted fitted time support, not a per-unit-time correlation.
+The \texttt{car\_time()} and \texttt{dagar\_time()} terms both take time values explicitly from the supplied time column. The \texttt{time\_model} argument determines whether correlation uses only their order or their numerical spacing. The default, \texttt{time\_model = "ar1"}, uses the same ordered-support AR1 convention as \texttt{ar1()}: for sorted unique fitted times $t_1<\cdots<t_T$, the scale-free temporal correlation matrix has entries $\phi^{|i-j|}$ and inverse $\widetilde{\bQ}_{\mathrm{time}}$. Successive fitted times are therefore one AR1 step apart even when their numerical gaps differ.
 
 For \texttt{time\_model = "exp"}, the temporal covariance is
 \begin{equation}
@@ -664,6 +664,8 @@ For sorted one-dimensional time values, this is the covariance of a discretely o
   \qquad j=1,\ldots,T-1,
 \end{equation}
 for sorted unique time values $t_1<\cdots<t_T$, then the scale-free temporal precision $\widetilde{\bQ}_{\mathrm{time}}$ is sparse with nonzero entries only on the main diagonal and first off-diagonals. Thus exponential time correlation gives a sparse temporal precision without forming a dense space-time covariance matrix. This model has temporal decay parameter $\lambda>0$ rather than AR1 parameter $\phi$.
+
+For example, fitted years $\{2000,2001,2005\}$ have adjacent temporal correlations $\phi$ and $\phi$ under the default AR1 model, but $\exp(-\lambda)$ and $\exp(-4\lambda)$ under the exponential model. The decay parameter $\lambda$ is expressed per unit of the supplied numeric time values (per year in this example). This distinction applies to both \texttt{car\_time()} and \texttt{dagar\_time()}.
 
 \subsection{DAGAR-time terms}
 \index{DAGAR-time}
