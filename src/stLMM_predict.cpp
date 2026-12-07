@@ -1,4 +1,6 @@
 #include "stLMM_internal.h"
+#include <algorithm>
+#include <climits>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -153,6 +155,20 @@ extern "C" SEXP stLMM_nngp_prediction_neighbors(SEXP support_r,
   return out_r;
 }
 
+// bessel_k allocates through R. Give each prediction worker its own buffer.
+static int prediction_bessel_size(const CorModelInfo *model, const double *theta, int nDraw)
+{
+  if(std::strcmp(model->name, "matern") != 0) return 0;
+  int size = 1;
+  for(int i = 0; i < nDraw; i++){
+    const double nu = theta[nDraw + i];
+    if(!R_FINITE(nu) || nu <= 0 || nu >= INT_MAX)
+      Rf_error("invalid Matern smoothness in prediction draw");
+    size = std::max(size, 1 + static_cast<int>(nu));
+  }
+  return size;
+}
+
 extern "C" SEXP stLMM_predict_nngp_joint_false(SEXP support_r,
                                                SEXP new_coords_r,
                                                SEXP neighbor_index_r,
@@ -229,6 +245,8 @@ extern "C" SEXP stLMM_predict_nngp_joint_false(SEXP support_r,
   w_fit = REAL(w_fit_r);
   sigma_sq = REAL(sigma_sq_r);
   theta = REAL(theta_r);
+  const int bkSize = prediction_bessel_size(model_info, theta, n_draw);
+  double *bk = bkSize ? (double*)R_alloc((size_t)n_threads * bkSize, sizeof(double)) : NULL;
 
   PROTECT(out_r = Rf_allocMatrix(REALSXP, n_draw, n_new));
   PROTECT(z_r = Rf_allocVector(REALSXP, (R_xlen_t)n_draw * (R_xlen_t)n_new));
@@ -271,6 +289,10 @@ extern "C" SEXP stLMM_predict_nngp_joint_false(SEXP support_r,
     double *c = scratch_c + (size_t)tid * (size_t)m;
     double *B = scratch_B + (size_t)tid * (size_t)m;
     double *theta_i = scratch_theta + (size_t)tid * (size_t)theta_dim;
+    const auto correlation = [&](double h, double u){
+      if(bk) return cor_matern_workspace(theta_i, h, bk + (size_t)tid * bkSize);
+      return cor_fun(theta_i, h, u, distance_mode == COR_SPACE_TIME ? dim - 1 : dim);
+    };
 
     for(k = 0; k < theta_dim; k++)
       theta_i[k] = theta[draw + n_draw * k];
@@ -283,14 +305,14 @@ extern "C" SEXP stLMM_predict_nngp_joint_false(SEXP support_r,
 
       h = coord_distance(new_coords, node, support, nbr_k,
                          n_new, n_fit, dim, distance_mode, &u);
-      c[k] = cor_fun(theta_i, h, u, distance_mode == COR_SPACE_TIME ? dim - 1 : dim);
+      c[k] = correlation(h, u);
 
       for(l = 0; l <= k; l++){
         int nbr_l = neighbor_index[node + n_new * l] - 1;
 
         h = coord_distance(support, nbr_k, support, nbr_l,
                            n_fit, n_fit, dim, distance_mode, &u);
-        C[k + m * l] = cor_fun(theta_i, h, u, distance_mode == COR_SPACE_TIME ? dim - 1 : dim);
+        C[k + m * l] = correlation(h, u);
       }
     }
 
@@ -429,6 +451,8 @@ extern "C" SEXP stLMM_predict_nngp_vecchia_joint(SEXP coords_all_r,
   w_fit = REAL(w_fit_r);
   sigma_sq = REAL(sigma_sq_r);
   theta = REAL(theta_r);
+  const int bkSize = prediction_bessel_size(model_info, theta, n_draw);
+  double *bk = bkSize ? (double*)R_alloc((size_t)n_threads * bkSize, sizeof(double)) : NULL;
 
   for(node = 0; node < n_pred; node++){
     int count = neighbor_count[node];
@@ -479,6 +503,10 @@ extern "C" SEXP stLMM_predict_nngp_vecchia_joint(SEXP coords_all_r,
     double *c = scratch_c + (size_t)tid * (size_t)m_max;
     double *B = scratch_B + (size_t)tid * (size_t)m_max;
     double *theta_i = scratch_theta + (size_t)tid * (size_t)theta_dim;
+    const auto correlation = [&](double h, double u){
+      if(bk) return cor_matern_workspace(theta_i, h, bk + (size_t)tid * bkSize);
+      return cor_fun(theta_i, h, u, distance_mode == COR_SPACE_TIME ? dim - 1 : dim);
+    };
     double *w_all = scratch_w + (size_t)tid * (size_t)n_all;
 
     for(k = 0; k < n_fit; k++)
@@ -505,14 +533,14 @@ extern "C" SEXP stLMM_predict_nngp_vecchia_joint(SEXP coords_all_r,
 
         h = coord_distance(coords_all, target, coords_all, nbr_k,
                            n_all, n_all, dim, distance_mode, &u);
-        c[k] = cor_fun(theta_i, h, u, distance_mode == COR_SPACE_TIME ? dim - 1 : dim);
+        c[k] = correlation(h, u);
 
         for(l = 0; l <= k; l++){
           int nbr_l = neighbor_index[node + n_pred * l] - 1;
 
           h = coord_distance(coords_all, nbr_k, coords_all, nbr_l,
                              n_all, n_all, dim, distance_mode, &u);
-          C[k + count * l] = cor_fun(theta_i, h, u, distance_mode == COR_SPACE_TIME ? dim - 1 : dim);
+          C[k + count * l] = correlation(h, u);
         }
       }
 

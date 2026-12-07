@@ -1153,13 +1153,9 @@ int cov_params_block_mh_collapsed_step(SamplerState *s, CovProposalBlock *block,
     if(g->type != GRAPH_GP && g->type != GRAPH_NNGP) continue;
     TermState tmpTerm = *term;
     if(g->type == GRAPH_NNGP){
-      ProcessCovariance candidate = *term->cov;
-      candidate.sigmaSq = p->sigmaSq[candidate.index];
-      candidate.theta = p->theta[candidate.index];
-      tmpTerm.cov = &candidate;
       tmpTerm.B = p->B[i];
       tmpTerm.F = p->F[i];
-      update_nngp_BF(s, g, &tmpTerm);
+      if(!update_nngp_BF(s, g, &tmpTerm, true)) return 0;
     } else {
       tmpTerm.Q = p->Q[i];
       if(!update_gp_Q(s, g, &tmpTerm, true)) return 0;

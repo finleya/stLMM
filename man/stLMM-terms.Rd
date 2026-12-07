@@ -214,6 +214,15 @@ stand and coordinate combinations in order of first appearance and supply
 their permutation. Each stand retains its relative order in that permutation.
 Recovered \code{w_samples} use the original order of first appearance.
 
+Use \code{nngp(x, y, by = stand, cov_params = "separate")} to estimate a
+variance and full set of kernel parameters for each stand. As for grouped
+\code{gp()}, priors under the term name apply independently to each stand,
+and \code{by = list(north = list(...))} inside that prior list overrides
+individual priors for the named stand. For example, the spatial decay draws
+for the north stand are named \code{nngp_1[stand="north"]_phi}.
+With \code{metropolis = "by_term"}, all free covariance parameters of this
+NNGP term belong to one proposal block.
+
 \code{car(area_id, graph = g, car_model = "proper")} adds a CAR latent
 process over areal nodes defined by \code{g}, where \code{g} is produced by
 \code{\link{car_graph}}.

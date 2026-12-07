@@ -14,7 +14,7 @@ obs <- d[!is.na(d$z), ]
 h <- as.matrix(dist(nodes[c("x", "y")]))
 Hgp <- Reduce(`&`, lapply(names(nodes), function(key) outer(obs[[key]], nodes[[key]], "==")))
 H <- cbind(Hgp, outer(obs$t, times, "=="), outer(obs$stand, stands, "==")) * 1
-check <- function(mode){
+check <- function(process, mode){
   set.seed(71308)
   separate <- mode == "separate"
   prior <- list(sigma_sq = ig(3,1), phi = uniform(.2,1), lambda = uniform(.1,.3))
@@ -24,10 +24,10 @@ check <- function(mode){
   # first occurrence within stand to align the latent columns with H.
   form <- z ~ 0 + gp(x, y, t, by = stand, cov_model = "sep_exp", cov_params = mode) + ar1(t) + iid(stand)
   term <- "gp_1"
-  if(mode == "nngp"){
+  if(process == "nngp"){
     term <- "nngp_1"
     priority <- seq_len(nrow(nodes))
-    form <- z ~ 0 + nngp(x, y, t, by = stand, cov_model = "sep_exp", ordering = priority, m = 15) +
+    form <- z ~ 0 + nngp(x, y, t, by = stand, cov_model = "sep_exp", cov_params = mode, ordering = priority, m = 15) +
       ar1(t) + iid(stand)
   }
   st <- list(tau_sq = fixed(.3), ar1_1 = list(sigma_sq = fixed(.4), phi = fixed(-.5)),
@@ -69,7 +69,8 @@ check <- function(mode){
   stopifnot(err < 1e-10, max(abs(colMeans(w))) < .06, max(abs(cov(w) - diag(ncol(w)))) < .075)
   err
 }
-errors <- vapply(c("shared", "separate", "nngp"), check, numeric(1))
+errors <- outer(c("gp", "nngp"), c("shared", "separate"), Vectorize(check))
+dimnames(errors) <- list(c("gp", "nngp"), c("shared", "separate"))
 saveRDS(errors, args[2])
 print(errors)
 cat("Grouped space-time GP and full-predecessor NNGP dense references passed. Maximum error", max(errors), "\n")

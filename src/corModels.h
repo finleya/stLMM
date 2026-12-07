@@ -60,6 +60,8 @@ extern const CorModelInfo corModelsInfo[];
 
 extern const int nCorModels;
 
+double cor_matern_workspace(const double *theta, double h, double *bk);
+
 ////////////////////////////////////////////////////////
 //// Lookup helpers
 ////////////////////////////////////////////////////////

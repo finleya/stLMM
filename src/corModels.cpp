@@ -18,10 +18,7 @@ double cor_exp(const double *theta, double h, double u, int spatialDim){
   return exp(-phi*h);
 }
 
-double cor_matern(const double *theta, double h, double u, int spatialDim){
-  (void)u;
-  (void)spatialDim;
-
+double cor_matern_workspace(const double *theta, double h, double *bk){
   double phi = theta[0];
   double nu = theta[1];
   double x, k_unscaled, log_cor;
@@ -33,7 +30,7 @@ double cor_matern(const double *theta, double h, double u, int spatialDim){
   if(x <= 0.0)
     return 1.0;
 
-  k_unscaled = bessel_k(x, nu, 1.0);
+  k_unscaled = bk ? bessel_k_ex(x, nu, 1.0, bk) : bessel_k(x, nu, 1.0);
   if(k_unscaled <= 0.0 || !R_FINITE(k_unscaled))
     return 0.0;
 
@@ -48,6 +45,10 @@ double cor_matern(const double *theta, double h, double u, int spatialDim){
     return 0.0;
 
   return exp(log_cor);
+}
+
+double cor_matern(const double *theta, double h, double, int){
+  return cor_matern_workspace(theta, h, NULL);
 }
 
 double cor_sep_exp(const double *theta, double h, double u, int spatialDim){

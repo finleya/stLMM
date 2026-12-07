@@ -318,8 +318,8 @@ build_nngp_components <- function(spec,
   by <- spec$params$by
   mode <- spec$params$cov_params
   if(!is.null(mode) && is.null(by)) stop("error: nngp() cov_params requires by")
-  if(!is.null(mode) && !identical(mode, "shared"))
-    stop('error: nngp() supports cov_params = "shared"')
+  if(!is.null(mode) && !identical(mode, "shared") && !identical(mode, "separate"))
+    stop('error: nngp() cov_params must be "shared" or "separate"')
   sites <- point_process_support(spec, data, resolved$coords, warn)
   if(is.null(graph)){
     graph <- make_nngp_graph(

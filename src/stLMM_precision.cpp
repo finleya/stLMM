@@ -773,6 +773,8 @@ void assemble_nngp_block_into_M(SamplerState *s, TermState *term, GraphState *gr
       w[a + 1] = -term->B[start + a];
     }
 
+    if(term->nCovSets > 1)
+      sigmaSqInv = 1.0 / term->cov[graph->groupIndex[row] - 1].sigmaSq;
     fj = term->F[row];
     cachePos = term->nngpCacheStart[row];
 

@@ -39,12 +39,12 @@ static int graph_spatial_dim(GraphState *g, TermState *term)
   return g->dim > 0 ? g->dim : 1;
 }
 
-static double nngp_matern_cor_eval(TermState *term, double h, double *bk)
+static double nngp_matern_cor_eval(const double *theta, double h, double *bk)
 {
   double phi, nu, x, val;
 
-  phi = term->cov->theta[0];
-  nu = term->cov->theta[1];
+  phi = theta[0];
+  nu = theta[1];
   x = phi * h;
 
   if(x <= 0.0)
@@ -58,7 +58,7 @@ static double nngp_matern_cor_eval(TermState *term, double h, double *bk)
   return val;
 }
 
-void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
+bool update_nngp_BF(SamplerState *s, GraphState *g, TermState *term, bool proposal)
 {
   int i, j, k, l;
   int m, start, info;
@@ -68,7 +68,7 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
   int status, statusNode, isMatern, spatialDim;
 
   if(g->type != GRAPH_NNGP)
-    return;
+    return true;
 
   if(term->corFun == NULL)
     Rf_error("NNGP term missing correlation function");
@@ -118,6 +118,8 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
     C = s->scratch_BF_C + (size_t)threadID * (size_t)s->scratch_BF_m * (size_t)s->scratch_BF_m;
     bk = s->scratch_BF_bk + (size_t)threadID * (size_t)s->scratch_BF_bk_n;
 
+    const ProcessCovariance *cov = term->cov + (term->nCovSets == 1 ? 0 : g->groupIndex[i] - 1);
+    const double *theta = proposal ? s->covProp.theta[cov->index] : cov->theta;
     for(k = 0; k < m * m; k++)
       C[k] = 0.0;
 
@@ -128,15 +130,15 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
       j = g->nnIndx[start + k];
       h = graph_distance(g, term, i, j, &u);
       c[k] = sigmaRef * (isMatern ?
-                         nngp_matern_cor_eval(term, h, bk) :
-                         term->corFun(term->cov->theta, h, u, spatialDim));
+                         nngp_matern_cor_eval(theta, h, bk) :
+                         term->corFun(theta, h, u, spatialDim));
 
       for(l = 0; l <= k; l++){
         jl = g->nnIndx[start + l];
         hl = graph_distance(g, term, j, jl, &ul);
         C[k + m * l] = sigmaRef * (isMatern ?
-                                   nngp_matern_cor_eval(term, hl, bk) :
-                                   term->corFun(term->cov->theta, hl, ul, spatialDim));
+                                   nngp_matern_cor_eval(theta, hl, bk) :
+                                   term->corFun(theta, hl, ul, spatialDim));
       }
     }
 
@@ -146,6 +148,15 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
       R-linked BLAS/LAPACK can be unstable on some threaded BLAS builds.
     */
     info = small_chol_lower(C, m);
+    if(info == 0)
+      info = small_chol_solve_lower(C, c, term->B + start, m);
+    if(info == 0){
+      rBr = 0.0;
+      for(k = 0; k < m; k++)
+        rBr += c[k] * term->B[start + k];
+      term->F[i] = 1.0 / (sigmaRef - rBr);
+      if(!R_FINITE(term->F[i]) || term->F[i] <= 0.0) info = -2;
+    }
     if(info != 0){
 #ifdef _OPENMP
 #pragma omp critical
@@ -156,33 +167,17 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
           statusNode = i;
         }
       }
-      continue;
     }
-
-    info = small_chol_solve_lower(C, c, term->B + start, m);
-    if(info != 0){
-#ifdef _OPENMP
-#pragma omp critical
-#endif
-      {
-        if(status == 0){
-          status = info;
-          statusNode = i;
-        }
-      }
-      continue;
-    }
-
-    rBr = 0.0;
-    for(k = 0; k < m; k++)
-      rBr += c[k] * term->B[start + k];
-    term->F[i] = 1.0 / (sigmaRef - rBr);
   }
 
   if(status == -1)
     Rf_error("update_nngp_BF: neighbor count exceeds scratch_BF_m at node %d", statusNode + 1);
+  if(status != 0 && proposal) return false;
+  if(status == -2)
+    Rf_error("update_nngp_BF: invalid conditional precision at node %d", statusNode + 1);
   if(status != 0)
     Rf_error("update_nngp_BF: local Cholesky solve failed at node %d with info %d", statusNode + 1, status);
+  return true;
 }
 
 static double update_gp_block(GraphState *g, TermState *term, int first, int nNode, double *Q,
@@ -676,9 +671,19 @@ static double ar1_logdet_precision(const GraphState *g, const TermState *term)
   return total;
 }
 
+static void add_nngp_logdet(double &total, const GraphState *g, const TermState *term)
+{
+  for(int k = 0; k < term->nCovSets; k++){
+    const int n = term->nCovSets == 1 ? term->nNode : g->groupStart[k + 1] - g->groupStart[k];
+    total -= n * std::log(term->cov[k].sigmaSq);
+  }
+  for(int i = 0; i < term->nNode; i++)
+    total += std::log(term->F[i]);
+}
+
 double logdet_Qw_blocks(SamplerState *s)
 {
-  int t, i;
+  int t;
   double out;
   TermState *term;
   GraphState *g;
@@ -689,9 +694,7 @@ double logdet_Qw_blocks(SamplerState *s)
     g = s->graphs + term->graphIndex;
 
     if(g->type == GRAPH_NNGP){
-      out -= term->nNode * std::log(term->cov->sigmaSq);
-      for(i = 0; i < term->nNode; i++)
-        out += std::log(term->F[i]);
+      add_nngp_logdet(out, g, term);
     } else if(g->type == GRAPH_GP){
       out += term->logDetQ;
     } else if(g->type == GRAPH_AR1){
@@ -713,7 +716,7 @@ double logdet_Qw_blocks(SamplerState *s)
 
 int logdet_Qw_blocks_try(SamplerState *s, double *out)
 {
-  int t, i;
+  int t;
   double val;
   TermState *term;
   GraphState *g;
@@ -724,9 +727,7 @@ int logdet_Qw_blocks_try(SamplerState *s, double *out)
     g = s->graphs + term->graphIndex;
 
     if(g->type == GRAPH_NNGP){
-      *out -= term->nNode * std::log(term->cov->sigmaSq);
-      for(i = 0; i < term->nNode; i++)
-        *out += std::log(term->F[i]);
+      add_nngp_logdet(*out, g, term);
     } else if(g->type == GRAPH_GP){
       *out += term->logDetQ;
     } else if(g->type == GRAPH_AR1){

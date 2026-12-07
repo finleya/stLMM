@@ -1541,16 +1541,16 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
         init_term_state_from_backend(term, cov, s->graphs, s->nGraphs, term_r, s->n);
         term->nCovSets = count;
         const GraphState *g = s->graphs + term->graphIndex;
-        if(groups != R_NilValue && ((g->type != GRAPH_AR1 && g->type != GRAPH_GP) || !g->groupIndex || count != g->nGroups))
+        if(groups != R_NilValue && ((g->type != GRAPH_AR1 && g->type != GRAPH_GP && g->type != GRAPH_NNGP) || !g->groupIndex || count != g->nGroups))
           Rf_error("group covariance sets must match the process groups");
       } else {
         if(column - 1 != term->cov->index + j)
           Rf_error("group covariance sets must occupy consecutive columns");
         init_process_variance(cov, controls);
-        if(s->graphs[term->graphIndex].type == GRAPH_GP)
-          init_spatial_correlation(cov, controls, term->covModelIndex);
-        else
+        if(s->graphs[term->graphIndex].type == GRAPH_AR1)
           init_ar1_correlation(cov, controls);
+        else
+          init_spatial_correlation(cov, controls, term->covModelIndex);
       }
       cov->index = column - 1;
       cov->termIndex = i;
@@ -1616,23 +1616,25 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
     }
   }
   s->scratch_BF_bk_n = 1;
-  for(i = 0; i < s->nTerms; i++){
-    GraphState *g = s->graphs + s->terms[i].graphIndex;
+  for(i = 0; i < s->nCovSets; i++){
+    const ProcessCovariance *cov = s->covSets + i;
+    const TermState *term = s->terms + cov->termIndex;
+    const GraphState *g = s->graphs + term->graphIndex;
     const CorModelInfo *info;
 
-    if(g->type != GRAPH_NNGP || s->terms[i].covModelIndex < 0)
+    if(g->type != GRAPH_NNGP)
       continue;
 
-    info = get_cor_model_info(s->terms[i].covModelIndex);
+    info = get_cor_model_info(term->covModelIndex);
     if(std::strcmp(info->name, "matern") == 0){
-      double nuUpper = s->terms[i].cov->thetaUpper[1];
+      double nuUpper = cov->thetaUpper[1];
       double nuWorkMax = nuUpper;
       int nb;
 
-      if(!R_FINITE(nuWorkMax) || s->terms[i].cov->theta[1] > nuWorkMax)
-        nuWorkMax = s->terms[i].cov->theta[1];
+      if(!R_FINITE(nuWorkMax) || cov->theta[1] > nuWorkMax)
+        nuWorkMax = cov->theta[1];
 
-      if(!R_FINITE(nuWorkMax) || nuWorkMax <= 0.0)
+      if(!R_FINITE(nuWorkMax) || nuWorkMax <= 0.0 || nuWorkMax >= INT_MAX)
         Rf_error("matern nngp term requires finite positive nu values");
 
       nb = 1 + (int)std::floor(nuWorkMax);

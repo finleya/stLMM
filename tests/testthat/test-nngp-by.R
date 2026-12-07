@@ -48,7 +48,7 @@ test_that("grouped NNGP graph reuse respects support and search settings", {
     nngp(x,y,t,by=g,m=1,cov_model="sep_exp") + nngp(x,y,t,by=g,m=1,cov_model="sep_exp",st_scale=2),d)
   expect_length(p$graphs,5)
   expect_identical(p$process_terms[[1]]$graph_id,p$process_terms[[2]]$graph_id)
-  expect_error(build_process_components(z ~ nngp(x,by=g,cov_params="separate"),d),"shared")
+  expect_error(build_process_components(z ~ nngp(x,by=g,cov_params="invalid"),d),"shared")
   expect_error(build_process_components(z ~ nngp(x,cov_params="shared"),d),"requires by")
   expect_error(build_process_components(z ~ nngp(x,by=factor(g)),d),"column name")
   d$g[1] <- NA

@@ -1133,24 +1133,25 @@ nngp_prediction_blocks <- function(graph, term, new_coords, new_group, method,
 draw_nngp_prediction_blocks <- function(object, term, graph, map, recover_row, draw_index,
                                         w_samples_ordered, method, n_omp_threads){
   out <- matrix(0, length(draw_index), nrow(map$new_coords))
+  shared <- if(is.null(term$group_covariance)) process_covariance_draws(object, term, draw_index)
   for(block in map$nngp_blocks){
     nodes <- block$nodes
     rows <- block$rows
     coords <- map$new_coords[rows, , drop = FALSE]
+    pars <- shared %||% group_prediction_covariance(object, term, map$new_group[rows[1L]], draw_index)
     if(method == "vecchia"){
       v <- block$vecchia
       out[, rows[v$ord]] <- simulate_nngp_prediction_nodes_vecchia(
         object, term, graph, recover_row, draw_index, v$coords_all, v$neighbor_index,
-        v$neighbor_count, w_samples_ordered, n_omp_threads, nodes)
+        v$neighbor_count, w_samples_ordered, n_omp_threads, nodes, pars)
     } else if(!length(nodes)){
-      pars <- process_covariance_draws(object, term, draw_index)
       out[, rows] <- draw_gp_prediction_block(
         graph$coords_ord[nodes, , drop = FALSE], coords, NULL, pars$sigma_sq, pars$theta,
         term$cov_model, joint = method == "full")
     } else {
       simulate <- if(method == "full") simulate_nngp_prediction_nodes_joint else simulate_nngp_prediction_nodes
       out[, rows] <- simulate(object, term, graph, recover_row, draw_index, coords, block$neighbors,
-                              w_samples_ordered, n_omp_threads, nodes)
+                              w_samples_ordered, n_omp_threads, nodes, pars)
     }
   }
   out
@@ -1419,6 +1420,13 @@ process_covariance_draws <- function(object, set, index, parameters = set$theta_
   list(sigma_sq = process_sigma_sq_draws(object, set, index), theta = theta)
 }
 
+group_prediction_covariance <- function(object, term, group, index){
+  id <- as.integer(group)
+  if(id <= length(term$group_covariance))
+    return(process_covariance_draws(object, term$group_covariance[[id]], index))
+  new_group_covariance_draws(term, as.character(group), length(index), object$chain %||% 1L)
+}
+
 new_group_covariance_draws <- function(term, group, n, chain){
   parameters <- term$group_covariance[[1L]]$theta_names
   draws <- list()
@@ -1513,13 +1521,7 @@ simulate_gp_prediction_nodes <- function(object,
   for(id in names(new_nodes)){
     rows <- new_nodes[[id]]
     nodes <- fitted_nodes[[id]] %||% integer()
-    pars <- shared
-    if(is.null(pars)){
-      group <- as.integer(id)
-      pars <- if(length(nodes))
-        process_covariance_draws(object, term$group_covariance[[group]], draw_index)
-      else new_group_covariance_draws(term, levels(new_group)[group], length(draw_index), object$chain %||% 1L)
-    }
+    pars <- shared %||% group_prediction_covariance(object, term, new_group[rows[1L]], draw_index)
     out[, rows] <- draw_gp_prediction_block(
       graph$coords_ord[nodes, , drop = FALSE], new_coords[rows, , drop = FALSE],
       w[recover_row, nodes, drop = FALSE], pars$sigma_sq, pars$theta, term$cov_model, joint)
@@ -1583,7 +1585,8 @@ simulate_nngp_prediction_nodes <- function(object,
                                            neighbor_index,
                                            w_samples_ordered = NULL,
                                            n_omp_threads = NULL,
-                                           nodes = seq_len(nrow(graph$coords_ord))){
+                                           nodes = seq_len(nrow(graph$coords_ord)),
+                                           pars = process_covariance_draws(object, term, draw_index)){
 
   n_new <- nrow(new_coords)
   n_draw <- length(draw_index)
@@ -1596,9 +1599,8 @@ simulate_nngp_prediction_nodes <- function(object,
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, nodes, drop = FALSE]
-  sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- process_covariance_columns(term, term$theta_names)
-  theta <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
+  sigma_sq <- pars$sigma_sq
+  theta <- pars$theta
 
   storage.mode(support) <- "double"
   storage.mode(new_coords) <- "double"
@@ -1630,7 +1632,8 @@ simulate_nngp_prediction_nodes_joint <- function(object,
                                                  neighbor_index,
                                                  w_samples_ordered = NULL,
                                                  n_omp_threads = NULL,
-                                                 nodes = seq_len(nrow(graph$coords_ord))){
+                                                 nodes = seq_len(nrow(graph$coords_ord)),
+                                                 pars = process_covariance_draws(object, term, draw_index)){
 
   n_new <- nrow(new_coords)
   n_draw <- length(draw_index)
@@ -1643,9 +1646,8 @@ simulate_nngp_prediction_nodes_joint <- function(object,
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, nodes, drop = FALSE]
-  sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- process_covariance_columns(term, term$theta_names)
-  theta_draws <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
+  sigma_sq <- pars$sigma_sq
+  theta_draws <- pars$theta
 
   support <- as.matrix(support)
   new_coords <- as.matrix(new_coords)
@@ -1658,7 +1660,7 @@ simulate_nngp_prediction_nodes_joint <- function(object,
 
   for(draw in seq_len(n_draw)){
     theta <- as.numeric(theta_draws[draw, , drop = TRUE])
-    names(theta) <- term$theta_names
+    names(theta) <- colnames(theta_draws)
 
     B <- matrix(0.0, nrow = n_new, ncol = m)
     mean_draw <- numeric(n_new)
@@ -1732,7 +1734,8 @@ simulate_nngp_prediction_nodes_vecchia <- function(object,
                                                    neighbor_count,
                                                    w_samples_ordered = NULL,
                                                    n_omp_threads = NULL,
-                                                   nodes = seq_len(nrow(graph$coords_ord))){
+                                                   nodes = seq_len(nrow(graph$coords_ord)),
+                                                   pars = process_covariance_draws(object, term, draw_index)){
 
   n_pred <- length(neighbor_count)
   n_draw <- length(draw_index)
@@ -1744,9 +1747,8 @@ simulate_nngp_prediction_nodes_vecchia <- function(object,
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, nodes, drop = FALSE]
-  sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- process_covariance_columns(term, term$theta_names)
-  theta <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
+  sigma_sq <- pars$sigma_sq
+  theta <- pars$theta
 
   storage.mode(coords_all) <- "double"
   storage.mode(w_fit) <- "double"
