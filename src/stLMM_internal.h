@@ -90,9 +90,11 @@ typedef struct {
   int timeModel;
   int carModel;
   double *timeDelta;
-  const int *ar1Group;
-  int *seriesStart;  // boundaries of consecutive AR(1) trajectories
-  int nSeries;
+  const int *groupIndex;
+  int *groupStart;  // boundaries of consecutive process groups
+  int nGroups;
+  size_t gpDenseSize;
+  int gpLowerSize;
 
   int dim;
   double *coords;
@@ -117,7 +119,7 @@ typedef struct {
 
 inline bool ar1_has_transition(const GraphState *g, int left)
 {
-  return !g->ar1Group || g->ar1Group[left] == g->ar1Group[left + 1];
+  return !g->groupIndex || g->groupIndex[left] == g->groupIndex[left + 1];
 }
 
 // One entry per process covariance parameter set. The index is also its
@@ -175,7 +177,6 @@ typedef struct {
   int nngpCacheN;
 
   int *gpCacheIdx;
-  int gpCacheN;
 
   int *ar1DiagCacheIdx;
   int *ar1OffCacheIdx;

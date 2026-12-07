@@ -124,13 +124,12 @@ void append_gp_block_pattern_sparse(PatternCol *cols,
                                            TermState *term,
                                            GraphState *graph)
 {
-  int i, j, off;
-  (void)graph;
-
-  off = term->wOffset;
-  for(j = 0; j < term->nNode; j++){
-    for(i = j; i < term->nNode; i++)
-      pattern_col_append(cols, off + j, off + i);
+  const int off = term->wOffset;
+  for(int k = 0; k < graph->nGroups; k++){
+    const int end = graph->groupStart[k + 1];
+    for(int j = graph->groupStart[k]; j < end; j++)
+      for(int i = j; i < end; i++)
+        pattern_col_append(cols, off + j, off + i);
   }
 }
 
@@ -516,21 +515,14 @@ void build_dagar_term_cache(SamplerState *s, TermState *term, GraphState *graph)
 
 void build_gp_term_cache(SamplerState *s, TermState *term, GraphState *graph)
 {
-  int i, j, off, nNode, pos;
-  (void)graph;
-
-  off = term->wOffset;
-  nNode = term->nNode;
-
-  term->gpCacheN = nNode * (nNode + 1) / 2;
-  term->gpCacheIdx = (int*)R_alloc(term->gpCacheN > 0 ? term->gpCacheN : 1, sizeof(int));
-
-  pos = 0;
-  for(j = 0; j < nNode; j++){
-    for(i = j; i < nNode; i++){
-      term->gpCacheIdx[pos] = find_M_lat_entry_index(s, off + i, off + j);
-      pos++;
-    }
+  const int off = term->wOffset;
+  term->gpCacheIdx = (int*)R_alloc(graph->gpLowerSize, sizeof(int));
+  int pos = 0;
+  for(int k = 0; k < graph->nGroups; k++){
+    const int end = graph->groupStart[k + 1];
+    for(int j = graph->groupStart[k]; j < end; j++)
+      for(int i = j; i < end; i++)
+        term->gpCacheIdx[pos++] = find_M_lat_entry_index(s, off + i, off + j);
   }
 }
 
@@ -855,33 +847,31 @@ void assemble_dagar_block_into_M(SamplerState *s, TermState *term, GraphState *g
 
 void assemble_gp_block_into_M(SamplerState *s, TermState *term, GraphState *graph)
 {
-  int i, j, pos, nNode;
-  double qij;
-  double *Mx;
-  (void)graph;
-
-  Mx = (double*)s->M_lat->x;
-  nNode = term->nNode;
-
-  pos = 0;
-  for(j = 0; j < nNode; j++){
-    for(i = j; i < nNode; i++){
-      qij = term->Q[i + nNode * j];
-      if(qij != 0.0)
-        Mx[term->gpCacheIdx[pos]] += qij;
-      pos++;
+  double *Mx = (double*)s->M_lat->x;
+  const double *block = term->Q;
+  int pos = 0;
+  for(int k = 0; k < graph->nGroups; k++){
+    const int n = graph->groupStart[k + 1] - graph->groupStart[k];
+    for(int j = 0; j < n; j++){
+      for(int i = j; i < n; i++){
+        const double qij = block[i + (size_t)n * j];
+        if(qij != 0.0)
+          Mx[term->gpCacheIdx[pos]] += qij;
+        pos++;
+      }
     }
+    block += (size_t)n * n;
   }
 }
 
 void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *graph)
 {
   double *Mx = (double*)s->M_lat->x;
-  for(int g = 0; g < graph->nSeries; g++){
+  for(int g = 0; g < graph->nGroups; g++){
     const ProcessCovariance *cov = term->cov + (term->nCovSets == 1 ? 0 : g);
     const double phi = cov->theta[0];
     const double inverseVariance = 1.0 / cov->sigmaSq;
-    const int first = graph->seriesStart[g], end = graph->seriesStart[g + 1];
+    const int first = graph->groupStart[g], end = graph->groupStart[g + 1];
     if(end - first == 1 || graph->timeDelta){
       Mx[term->ar1DiagCacheIdx[first]] += inverseVariance;
       for(int i = first + 1; i < end; i++){

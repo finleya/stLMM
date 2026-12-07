@@ -185,14 +185,63 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
     Rf_error("update_nngp_BF: local Cholesky solve failed at node %d with info %d", statusNode + 1, status);
 }
 
-void update_gp_Q(SamplerState *s, GraphState *g, TermState *term)
+static double update_gp_block(GraphState *g, TermState *term, int first, int nNode, double *Q)
 {
-  int i, j, info, nNode, ldq;
+  int i, j, info;
   double h, u, corVal, sigmaSqInv, logDetR;
   char uplo = 'L';
 
-  (void)s;
+  /* Build dense correlation matrix R in Q (full matrix, column major) */
+  for(j = 0; j < nNode; j++){
+    Q[j + (size_t)nNode * j] = 1.0;
 
+    for(i = j + 1; i < nNode; i++){
+      h = graph_distance(g, term, first + i, first + j, &u);
+      corVal = term->corFun(term->cov->theta, h, u, graph_spatial_dim(g, term));
+
+      if(!R_finite(corVal))
+        Rf_error("update_gp_Q: non-finite correlation value");
+
+      Q[i + (size_t)nNode * j] = corVal;
+      Q[j + (size_t)nNode * i] = corVal;
+    }
+  }
+
+  /* Cholesky factorization of R */
+  F77_CALL(dpotrf)(&uplo, &nNode, Q, &nNode, &info FCONE);
+  if(info != 0){
+    if(info > 0)
+      Rf_error("update_gp_Q: dense GP correlation matrix is not positive definite (leading minor %d)", info);
+    else
+      Rf_error("update_gp_Q: dpotrf failed with info=%d", info);
+  }
+
+  /* log|R| from Cholesky factor */
+  logDetR = 0.0;
+  for(i = 0; i < nNode; i++){
+    if(Q[i + (size_t)nNode * i] <= 0.0)
+      Rf_error("update_gp_Q: non-positive Cholesky diagonal");
+    logDetR += 2.0 * std::log(Q[i + (size_t)nNode * i]);
+  }
+
+  /* Invert R in place; lower triangle becomes valid */
+  F77_CALL(dpotri)(&uplo, &nNode, Q, &nNode, &info FCONE);
+  if(info != 0)
+    Rf_error("update_gp_Q: dpotri failed with info=%d", info);
+
+  /* Scale lower triangle to Q = sigmaSq^{-1} R^{-1} */
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
+  for(j = 0; j < nNode; j++){
+    for(i = j; i < nNode; i++)
+      Q[i + (size_t)nNode * j] *= sigmaSqInv;
+  }
+
+  return -((double)nNode) * std::log(term->cov->sigmaSq) - logDetR;
+}
+
+void update_gp_Q(SamplerState *s, GraphState *g, TermState *term)
+{
+  (void)s;
   if(g == NULL || term == NULL)
     Rf_error("update_gp_Q: NULL graph or term pointer");
 
@@ -208,65 +257,19 @@ void update_gp_Q(SamplerState *s, GraphState *g, TermState *term)
   if(term->cov->sigmaSq <= 0.0)
     Rf_error("update_gp_Q requires sigmaSq > 0");
 
-  nNode = term->nNode;
-  ldq = nNode;
-
-  if(nNode <= 0)
+  if(g->nNode < 1)
     Rf_error("update_gp_Q: nNode must be positive");
-
-  /* Allocate persistent dense GP precision storage once per term.
-     I'm not using R_alloc here: Q lives on TermState and is reused across
-     covariance updates and sampler iterations, so it must survive until
-     free_sampler_state(). */
   if(term->Q == NULL)
-    term->Q = R_Calloc((size_t)term->nNode * (size_t)term->nNode, double);
+    term->Q = R_Calloc(g->gpDenseSize, double);
 
-  /* Build dense correlation matrix R in term->Q (full matrix, column major) */
-  for(j = 0; j < nNode; j++){
-    term->Q[j + ldq * j] = 1.0;
-
-    for(i = j + 1; i < nNode; i++){
-      h = graph_distance(g, term, i, j, &u);
-      corVal = term->corFun(term->cov->theta, h, u, graph_spatial_dim(g, term));
-
-      if(!R_finite(corVal))
-        Rf_error("update_gp_Q: non-finite correlation value");
-
-      term->Q[i + ldq * j] = corVal;
-      term->Q[j + ldq * i] = corVal;
-    }
+  double *block = term->Q;
+  term->logDetQ = 0.0;
+  for(int k = 0; k < g->nGroups; k++){
+    const int first = g->groupStart[k];
+    const int n = g->groupStart[k + 1] - first;
+    term->logDetQ += update_gp_block(g, term, first, n, block);
+    block += (size_t)n * n;
   }
-
-  /* Cholesky factorization of R */
-  F77_CALL(dpotrf)(&uplo, &nNode, term->Q, &ldq, &info FCONE);
-  if(info != 0){
-    if(info > 0)
-      Rf_error("update_gp_Q: dense GP correlation matrix is not positive definite (leading minor %d)", info);
-    else
-      Rf_error("update_gp_Q: dpotrf failed with info=%d", info);
-  }
-
-  /* log|R| from Cholesky factor */
-  logDetR = 0.0;
-  for(i = 0; i < nNode; i++){
-    if(term->Q[i + ldq * i] <= 0.0)
-      Rf_error("update_gp_Q: non-positive Cholesky diagonal");
-    logDetR += 2.0 * std::log(term->Q[i + ldq * i]);
-  }
-
-  /* Invert R in place; lower triangle becomes valid */
-  F77_CALL(dpotri)(&uplo, &nNode, term->Q, &ldq, &info FCONE);
-  if(info != 0)
-    Rf_error("update_gp_Q: dpotri failed with info=%d", info);
-
-  /* Scale lower triangle to Q = sigmaSq^{-1} R^{-1} */
-  sigmaSqInv = 1.0 / term->cov->sigmaSq;
-  for(j = 0; j < nNode; j++){
-    for(i = j; i < nNode; i++)
-      term->Q[i + ldq * j] *= sigmaSqInv;
-  }
-
-  term->logDetQ = -((double)nNode) * std::log(term->cov->sigmaSq) - logDetR;
 }
 
 /*==========================================================================*/
@@ -649,11 +652,11 @@ static double ar1_logdet_precision(const GraphState *g, const TermState *term)
     const ProcessCovariance *cov = term->cov + k;
     const double phi = cov->theta[0];
     const bool shared = term->nCovSets == 1;
-    const int first = shared ? 0 : g->seriesStart[k];
-    const int end = shared ? g->nNode : g->seriesStart[k + 1];
+    const int first = shared ? 0 : g->groupStart[k];
+    const int end = shared ? g->nNode : g->groupStart[k + 1];
     double out = -(end - first) * std::log(cov->sigmaSq);
     if(!g->timeDelta){
-      const int transitions = end - first - (shared ? g->nSeries : 1);
+      const int transitions = end - first - (shared ? g->nGroups : 1);
       out -= transitions * std::log1p(-phi * phi);
     } else {
       for(int i = first; i + 1 < end; i++){

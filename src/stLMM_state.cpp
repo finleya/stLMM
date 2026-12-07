@@ -1,4 +1,5 @@
 #include "stLMM_internal.h"
+#include <climits>
 
 /* R backend -> C++ sampler state.
  *
@@ -31,6 +32,28 @@ PriorSpec parse_prior_spec(SEXP x, const char *name, int defaultFamily, double p
     Rf_error("%s has non-finite prior hyperparameters", name);
 
   return out;
+}
+
+static void init_process_groups(GraphState *g, SEXP group)
+{
+  g->nGroups = 1;
+  if(group != R_NilValue){
+    if(g->nNode < 1 || TYPEOF(group) != INTSXP || XLENGTH(group) != g->nNode || INTEGER(group)[0] != 1)
+      Rf_error("malformed process group indices");
+    g->groupIndex = INTEGER(group);
+    for(int i = 1; i < g->nNode; i++){
+      const int id = g->groupIndex[i];
+      if(id != g->nGroups && id != g->nGroups + 1)
+        Rf_error("process groups must occupy consecutive node ranges");
+      g->nGroups = id;
+    }
+  }
+  g->groupStart = (int*)R_alloc(g->nGroups + 1, sizeof(int));
+  g->groupStart[0] = 0;
+  for(int i = 1; g->groupIndex && i < g->nNode; i++)
+    if(g->groupIndex[i] != g->groupIndex[i - 1])
+      g->groupStart[g->groupIndex[i] - 1] = i;
+  g->groupStart[g->nGroups] = g->nNode;
 }
 
 void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
@@ -97,6 +120,16 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
     
   } else if(std::strcmp(graphTypeName, "gp") == 0){
     g->type = GRAPH_GP;
+    init_process_groups(g, R_NilValue);
+    for(int k = 0; k < g->nGroups; k++){
+      const size_t n = g->groupStart[k + 1] - g->groupStart[k];
+      const size_t lower = n * (n + 1) / 2;
+      if(lower > (size_t)(INT_MAX - g->gpLowerSize))
+        Rf_error("GP precision exceeds the sparse matrix index limit");
+      g->gpLowerSize += (int)lower;
+      g->gpDenseSize += n * n;
+    }
+
     
     g->dim = as_int_scalar(getListElement(graph_r, "dim"), "graph$dim");
     coords_r = getListElement(graph_r, "coords_ord");
@@ -105,24 +138,7 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
     
   } else if(std::strcmp(graphTypeName, "ar1") == 0){
     g->type = GRAPH_AR1;
-    g->nSeries = 1;
-    SEXP group = getListElement(graph_r, "group_index");
-    if(group != R_NilValue){
-      if(g->nNode < 1 || TYPEOF(group) != INTSXP || XLENGTH(group) != g->nNode || INTEGER(group)[0] != 1)
-        Rf_error("malformed AR1 series indices");
-      g->ar1Group = INTEGER(group);
-      for(i = 1; i < g->nNode; i++){
-        if(g->ar1Group[i] != g->nSeries && g->ar1Group[i] != g->nSeries + 1)
-          Rf_error("AR1 series must occupy consecutive node ranges");
-        g->nSeries = g->ar1Group[i];
-      }
-    }
-    g->seriesStart = (int*)R_alloc(g->nSeries + 1, sizeof(int));
-    g->seriesStart[0] = 0;
-    for(i = 1; g->ar1Group && i < g->nNode; i++)
-      if(g->ar1Group[i] != g->ar1Group[i - 1])
-        g->seriesStart[g->ar1Group[i] - 1] = i;
-    g->seriesStart[g->nSeries] = g->nNode;
+    init_process_groups(g, getListElement(graph_r, "group_index"));
     time_delta_r = getListElement(graph_r, "time_delta");
     if(time_delta_r == R_NilValue)
       Rf_error("refit this ordered-support AR1 model before using elapsed time");
@@ -1566,7 +1582,7 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
         init_term_state_from_backend(term, cov, s->graphs, s->nGraphs, term_r, s->n);
         term->nCovSets = count;
         const GraphState *g = s->graphs + term->graphIndex;
-        if(groups != R_NilValue && (g->type != GRAPH_AR1 || !g->ar1Group || count != g->nSeries))
+        if(groups != R_NilValue && (g->type != GRAPH_AR1 || !g->groupIndex || count != g->nGroups))
           Rf_error("group covariance sets must match the AR1 series");
       } else {
         if(column - 1 != term->cov->index + j)
@@ -2154,15 +2170,9 @@ void init_cov_proposal_state(SamplerState *s)
       for(j = 0; j < g->totalNnbr; j++) p->B[t][j] = term->B[j];
       for(j = 0; j < term->nNode; j++) p->F[t][j] = term->F[j];
     } else if(g->type == GRAPH_GP){
-      p->Q[t] = R_Calloc((size_t)(term->nNode > 0 ? term->nNode : 1) *
-                         (size_t)(term->nNode > 0 ? term->nNode : 1), double);
-      if(term->Q != NULL){
-        for(j = 0; j < term->nNode * term->nNode; j++)
-          p->Q[t][j] = term->Q[j];
-      } else {
-        for(j = 0; j < term->nNode * term->nNode; j++)
-          p->Q[t][j] = 0.0;
-      }
+      p->Q[t] = R_Calloc(g->gpDenseSize, double);
+      if(term->Q)
+        std::memcpy(p->Q[t], term->Q, g->gpDenseSize * sizeof(double));
     }
   }
 

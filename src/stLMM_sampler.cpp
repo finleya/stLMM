@@ -2431,14 +2431,11 @@ int term_prior_block_nnz(TermState *term, GraphState *g)
   if(g->type == GRAPH_AR1){
     if(term->nNode <= 0)
       return 0;
-    return term->nNode + (term->nNode - g->nSeries);
+    return term->nNode + (term->nNode - g->nGroups);
   }
 
-  if(g->type == GRAPH_GP){
-    if(term->nNode <= 0)
-      return 0;
-    return term->nNode * (term->nNode + 1) / 2;
-  }
+  if(g->type == GRAPH_GP)
+    return g->gpLowerSize;
 
   if(g->type == GRAPH_CAR){
     if(term->nNode <= 0)
