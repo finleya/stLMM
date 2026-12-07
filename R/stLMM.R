@@ -1713,14 +1713,20 @@ stLMM <- function(formula, data = parent.frame(),
             # A new group's distribution uses the term-wide prior, even when
             # all fitted groups override it.
             if(!is.null(prior$sigma_sq)) validate_variance_prior(prior$sigma_sq, where)
-            if(!is.null(prior$phi)) validate_theta_prior(prior$phi, "phi", 3L, term, where)
-            term$new_group_prior <- prior[intersect(names(prior), c("sigma_sq", "phi"))]
+            theta <- default_theta_names_types(term)
+            covariance_names <- c("sigma_sq", theta$names)
+            for(k in seq_along(theta$names)){
+                nm <- theta$names[k]
+                if(!is.null(prior[[nm]]))
+                    validate_theta_prior(prior[[nm]], nm, theta$types[k], term, paste0(where, "$", nm))
+            }
+            term$new_group_prior <- prior[intersect(names(prior), covariance_names)]
             sets <- vector("list", length(levels))
             for(j in seq_along(levels)){
                 group <- levels[j]
                 entry <- normalize_param_block(overrides[[group]], paste0(where, "$by$", group))
-                if(anyDuplicated(names(entry)) || any(!names(entry) %in% c("sigma_sq", "phi")))
-                    stop("error: ", where, "$by$", group, " accepts sigma_sq and phi")
+                if(anyDuplicated(names(entry)) || any(!names(entry) %in% covariance_names))
+                    stop("error: ", where, "$by$", group, " accepts ", paste(covariance_names, collapse = ", "))
                 resolved <- prior
                 resolved[names(entry)] <- entry
                 ctrl <- resolve_process_controls(term, starting, tuning, resolved, group)
@@ -1733,9 +1739,8 @@ stLMM <- function(formula, data = parent.frame(),
             start <- normalize_param_block(get_term_block(starting, term), paste0("starting$", term$name))
             # Zero tuning also fixes a parameter. A group-specific prior
             # midpoint is only applicable to its own fitted group.
-            for(nm in c("sigma_sq", "phi")){
-                step <- if(nm == "sigma_sq") sets[[1L]]$sigma_sq_tuning else sets[[1L]]$theta_tuning
-                if(step > 0) next
+            steps <- c(sets[[1L]]$sigma_sq_tuning, sets[[1L]]$theta_tuning)
+            for(nm in covariance_names[steps == 0]){
                 value <- start[[nm]]
                 if(is_fixed_parameter(value)) value <- value$value
                 if(is.null(value) && nm == "sigma_sq") value <- 1
@@ -2073,7 +2078,7 @@ stLMM <- function(formula, data = parent.frame(),
                     desc <- process_term_description[[i]]
                     desc$sigma_sq <- desc$theta <- NULL
                     desc$group_covariance <- lapply(terms[[i]]$group_covariance, function(set)
-                        c(sigma_sq = set$sigma_sq_starting, phi = set$theta_starting))
+                        c(sigma_sq = set$sigma_sq_starting, stats::setNames(set$theta_starting, set$theta_names)))
                     process_term_description[[i]] <- desc
                 }
             }

@@ -185,11 +185,15 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
     Rf_error("update_nngp_BF: local Cholesky solve failed at node %d with info %d", statusNode + 1, status);
 }
 
-static double update_gp_block(GraphState *g, TermState *term, int first, int nNode, double *Q)
+static double update_gp_block(GraphState *g, TermState *term, int first, int nNode, double *Q,
+                              double sigmaSq, const double *theta)
 {
   int i, j, info;
   double h, u, corVal, sigmaSqInv, logDetR;
   char uplo = 'L';
+
+  if(!R_FINITE(sigmaSq) || sigmaSq <= 0.0 || !R_FINITE(1.0 / sigmaSq))
+    return R_NaReal;
 
   /* Build dense correlation matrix R in Q (full matrix, column major) */
   for(j = 0; j < nNode; j++){
@@ -197,7 +201,7 @@ static double update_gp_block(GraphState *g, TermState *term, int first, int nNo
 
     for(i = j + 1; i < nNode; i++){
       h = graph_distance(g, term, first + i, first + j, &u);
-      corVal = term->corFun(term->cov->theta, h, u, graph_spatial_dim(g, term));
+      corVal = term->corFun(theta, h, u, graph_spatial_dim(g, term));
 
       if(!R_finite(corVal))
         return R_NaReal;
@@ -227,18 +231,17 @@ static double update_gp_block(GraphState *g, TermState *term, int first, int nNo
     Rf_error("update_gp_Q: dpotri failed with info=%d", info);
 
   /* Scale lower triangle to Q = sigmaSq^{-1} R^{-1} */
-  sigmaSqInv = 1.0 / term->cov->sigmaSq;
+  sigmaSqInv = 1.0 / sigmaSq;
   for(j = 0; j < nNode; j++){
     for(i = j; i < nNode; i++)
       Q[i + (size_t)nNode * j] *= sigmaSqInv;
   }
 
-  return -((double)nNode) * std::log(term->cov->sigmaSq) - logDetR;
+  return -((double)nNode) * std::log(sigmaSq) - logDetR;
 }
 
 bool update_gp_Q(SamplerState *s, GraphState *g, TermState *term, bool proposal)
 {
-  (void)s;
   if(g == NULL || term == NULL)
     Rf_error("update_gp_Q: NULL graph or term pointer");
 
@@ -251,11 +254,6 @@ bool update_gp_Q(SamplerState *s, GraphState *g, TermState *term, bool proposal)
   if(term->corFun == NULL)
     Rf_error("update_gp_Q: NULL correlation function pointer");
 
-  if(!R_FINITE(term->cov->sigmaSq) || term->cov->sigmaSq <= 0.0 || !R_FINITE(1.0 / term->cov->sigmaSq)){
-    if(proposal) return false;
-    Rf_error("update_gp_Q requires a finite positive variance and precision");
-  }
-
   if(g->nNode < 1)
     Rf_error("update_gp_Q: nNode must be positive");
   if(term->Q == NULL)
@@ -266,7 +264,10 @@ bool update_gp_Q(SamplerState *s, GraphState *g, TermState *term, bool proposal)
   for(int k = 0; k < g->nGroups; k++){
     const int first = g->groupStart[k];
     const int n = g->groupStart[k + 1] - first;
-    const double logDet = update_gp_block(g, term, first, n, block);
+    const ProcessCovariance *cov = term->cov + (term->nCovSets == 1 ? 0 : k);
+    const double sigmaSq = proposal ? s->covProp.sigmaSq[cov->index] : cov->sigmaSq;
+    const double *theta = proposal ? s->covProp.theta[cov->index] : cov->theta;
+    const double logDet = update_gp_block(g, term, first, n, block, sigmaSq, theta);
     if(!R_FINITE(logDet)){
       if(proposal) return false;
       Rf_error("update_gp_Q: GP correlation matrix for group %d is not finite positive definite", k + 1);

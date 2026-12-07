@@ -1151,20 +1151,19 @@ int cov_params_block_mh_collapsed_step(SamplerState *s, CovProposalBlock *block,
     TermState *term = s->terms + i;
     GraphState *g = s->graphs + term->graphIndex;
     if(g->type != GRAPH_GP && g->type != GRAPH_NNGP) continue;
-    ProcessCovariance candidate = *term->cov;
-    candidate.sigmaSq = p->sigmaSq[candidate.index];
-    candidate.theta = p->theta[candidate.index];
     TermState tmpTerm = *term;
-    tmpTerm.cov = &candidate;
-    tmpTerm.B = p->B[i];
-    tmpTerm.F = p->F[i];
-    tmpTerm.Q = p->Q[i];
-    tmpTerm.logDetQ = p->logDetQ[i];
-
-    if(g->type == GRAPH_NNGP)
+    if(g->type == GRAPH_NNGP){
+      ProcessCovariance candidate = *term->cov;
+      candidate.sigmaSq = p->sigmaSq[candidate.index];
+      candidate.theta = p->theta[candidate.index];
+      tmpTerm.cov = &candidate;
+      tmpTerm.B = p->B[i];
+      tmpTerm.F = p->F[i];
       update_nngp_BF(s, g, &tmpTerm);
-    else if(!update_gp_Q(s, g, &tmpTerm, true))
-      return 0;
+    } else {
+      tmpTerm.Q = p->Q[i];
+      if(!update_gp_Q(s, g, &tmpTerm, true)) return 0;
+    }
 
     p->logDetQ[i] = tmpTerm.logDetQ;
   }
@@ -2795,8 +2794,12 @@ void print_term_description(SEXP td_r)
     if(groups != R_NilValue){
       SEXP names = Rf_getAttrib(groups, R_NamesSymbol);
       for(int k = 0; k < LENGTH(groups); k++){
-        const double *v = REAL(VECTOR_ELT(groups, k));
-        Rprintf("    %s: sigma^2=%.6g, phi=%.6g\n", CHAR(STRING_ELT(names, k)), v[0], v[1]);
+        SEXP values = VECTOR_ELT(groups, k);
+        SEXP parameters = Rf_getAttrib(values, R_NamesSymbol);
+        Rprintf("    %s:", CHAR(STRING_ELT(names, k)));
+        for(int j = 0; j < LENGTH(values); j++)
+          Rprintf(" %s=%.6g", CHAR(STRING_ELT(parameters, j)), REAL(values)[j]);
+        Rprintf("\n");
       }
     } else {
       Rprintf("    sigma^2 current: %.6g\n", REAL(getListElement(sigma_r, "current"))[0]);
@@ -2994,7 +2997,8 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
       for(int j = 0; j < s->terms[t].nCovSets; j++){
         SEXP values = VECTOR_ELT(groups, j);
         REAL(values)[0] = s->terms[t].cov[j].sigmaSq;
-        REAL(values)[1] = s->terms[t].cov[j].theta[0];
+        for(int k = 0; k < s->terms[t].cov[j].thetaDim; k++)
+          REAL(values)[k + 1] = s->terms[t].cov[j].theta[k];
       }
     }
     setListElementByName(diag_r, "prior_precision_nnz", Rf_ScalarInteger(term_prior_block_nnz(s->terms + t, g)));

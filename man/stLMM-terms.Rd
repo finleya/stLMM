@@ -176,6 +176,18 @@ distance in \code{x, y} and elapsed time in the final column, with separate
 spatial and temporal decay parameters shared across stands. With the default
 \code{cov_model = "exp"}, all supplied coordinates enter one Euclidean distance.
 
+With \code{cov_params = "separate"}, each stand has its own process variance
+and full set of kernel parameters. For a separable space-time GP these are
+\code{sigma_sq}, \code{phi} and \code{lambda}. Supply priors under the formula
+term name. For example, \code{priors = list(gp_1 = list(sigma_sq = ig(3, 1),
+phi = uniform(0.1, 2), lambda = uniform(0.1, 1),
+by = list(north = list(lambda = uniform(0.2, 0.5)))))} gives the north
+stand a distinct temporal decay prior. Other stands use the term-wide
+priors independently. A value specified with \code{fixed()} applies to
+every stand. Draws are named, for example, \code{gp_1[stand="north"]_lambda}.
+With \code{metropolis = "by_term"}, the term's free covariance parameters
+are proposed together.
+
 \code{nngp(coord1, coord2, ..., m = 15, ordering = "coord",
 st_scale = 1, cov_model = "exp")} adds a nearest-neighbor Gaussian process over
 unique coordinate rows. Supported \code{ordering} values are \code{"coord"},

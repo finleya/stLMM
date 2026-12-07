@@ -407,8 +407,8 @@ build_gp_components <- function(spec,
   by <- spec$params$by
   if(!is.null(spec$params$cov_params)){
     if(is.null(by)) stop("error: gp() cov_params requires by")
-    if(!identical(spec$params$cov_params, "shared"))
-      stop('error: gp() supports cov_params = "shared"')
+    if(!identical(spec$params$cov_params, "shared") && !identical(spec$params$cov_params, "separate"))
+      stop('error: gp() cov_params must be "shared" or "separate"')
   }
 
   # Preserve first occurrence within each group, as for ordinary GP support.

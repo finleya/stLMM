@@ -363,6 +363,35 @@ static void init_ar1_correlation(ProcessCovariance *cov, SEXP controls)
     Rf_error("term$theta_starting must lie strictly inside bounds for ar1 term");
 }
 
+static void init_spatial_correlation(ProcessCovariance *cov, SEXP controls, int model)
+{
+  const int dim = get_cor_model_nTheta(model);
+  SEXP start = getListElement(controls, "theta_starting");
+  SEXP tune = getListElement(controls, "theta_tuning");
+  SEXP bounds = getListElement(controls, "theta_bounds");
+  SEXP prior = getListElement(controls, "theta_prior");
+  if(TYPEOF(start) != REALSXP || LENGTH(start) != dim || TYPEOF(tune) != REALSXP || LENGTH(tune) != dim)
+    Rf_error("malformed spatial correlation starting values or tuning");
+  require_matrix_real(bounds, dim, 2, "term$theta_bounds");
+  require_matrix_real(prior, dim, 6, "term$theta_prior");
+
+  cov->thetaDim = dim;
+  cov->theta = (double*)R_alloc(dim, sizeof(double));
+  cov->thetaTune = REAL(tune);
+  cov->thetaLower = REAL(bounds);
+  cov->thetaUpper = REAL(bounds) + dim;
+  cov->thetaPrior = (PriorSpec*)R_alloc(dim, sizeof(PriorSpec));
+  for(int i = 0; i < dim; i++){
+    cov->theta[i] = REAL(start)[i];
+    cov->thetaPrior[i].family = (int)REAL(prior)[i];
+    cov->thetaPrior[i].p1 = REAL(prior)[dim + i];
+    cov->thetaPrior[i].p2 = REAL(prior)[2 * dim + i];
+    if(cov->thetaTune[i] > 0.0 &&
+       !(cov->thetaLower[i] < cov->theta[i] && cov->theta[i] < cov->thetaUpper[i]))
+      Rf_error("term$theta_starting must lie strictly inside spatial correlation bounds");
+  }
+}
+
 static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov, GraphState *graphs, int nGraphs, SEXP term_r, int n)
 {
   SEXP map_r, obsIndx_r, node_nobs_r, obsLU_r, x_r;
@@ -464,82 +493,9 @@ static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov
     if(term->covModelIndex < 0)
       Rf_error("unknown correlation model '%s'", covModelName);
 
-    cov->thetaDim = get_cor_model_nTheta(term->covModelIndex);
     term->corFun = get_cor_fun(term->covModelIndex);
     term->distanceMode = get_cor_model_info(term->covModelIndex)->distanceMode;
-
-    cov->theta = (double*)R_alloc(cov->thetaDim, sizeof(double));
-    cov->thetaTune = (double*)R_alloc(cov->thetaDim, sizeof(double));
-    cov->thetaLower = (double*)R_alloc(cov->thetaDim, sizeof(double));
-    cov->thetaUpper = (double*)R_alloc(cov->thetaDim, sizeof(double));
-    cov->thetaPrior = (PriorSpec*)R_alloc(cov->thetaDim, sizeof(PriorSpec));
-
-    theta_start_r  = getListElement(term_r, "theta_starting");
-    theta_tune_r   = getListElement(term_r, "theta_tuning");
-    theta_bounds_r = getListElement(term_r, "theta_bounds");
-    theta_prior_r  = getListElement(term_r, "theta_prior");
-
-    if(theta_tune_r == R_NilValue || TYPEOF(theta_tune_r) != REALSXP || LENGTH(theta_tune_r) != cov->thetaDim)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_tuning malformed for nngp term" :
-               "term$theta_tuning malformed for gp term");
-
-    if(theta_bounds_r == R_NilValue || TYPEOF(theta_bounds_r) != REALSXP)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_bounds malformed for nngp term" :
-               "term$theta_bounds malformed for gp term");
-
-    theta_bounds_dim_r = Rf_getAttrib(theta_bounds_r, R_DimSymbol);
-    if(theta_bounds_dim_r == R_NilValue || TYPEOF(theta_bounds_dim_r) != INTSXP || LENGTH(theta_bounds_dim_r) != 2)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_bounds must be a matrix for nngp term" :
-               "term$theta_bounds must be a matrix for gp term");
-
-    if(INTEGER(theta_bounds_dim_r)[0] != cov->thetaDim || INTEGER(theta_bounds_dim_r)[1] != 2)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_bounds has wrong dimensions for nngp term" :
-               "term$theta_bounds has wrong dimensions for gp term");
-
-    if(theta_prior_r == R_NilValue || TYPEOF(theta_prior_r) != REALSXP)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_prior malformed for nngp term" :
-               "term$theta_prior malformed for gp term");
-
-    theta_prior_dim_r = Rf_getAttrib(theta_prior_r, R_DimSymbol);
-    if(theta_prior_dim_r == R_NilValue || TYPEOF(theta_prior_dim_r) != INTSXP || LENGTH(theta_prior_dim_r) != 2)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_prior must be a matrix for nngp term" :
-               "term$theta_prior must be a matrix for gp term");
-
-    if(INTEGER(theta_prior_dim_r)[0] != cov->thetaDim || INTEGER(theta_prior_dim_r)[1] != 6)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_prior has wrong dimensions for nngp term" :
-               "term$theta_prior has wrong dimensions for gp term");
-
-    for(i = 0; i < cov->thetaDim; i++){
-      cov->thetaLower[i] = REAL(theta_bounds_r)[i];
-      cov->thetaUpper[i] = REAL(theta_bounds_r)[i + cov->thetaDim];
-      cov->thetaPrior[i].family = (int)REAL(theta_prior_r)[i];
-      cov->thetaPrior[i].p1 = REAL(theta_prior_r)[i + cov->thetaDim];
-      cov->thetaPrior[i].p2 = REAL(theta_prior_r)[i + 2 * cov->thetaDim];
-    }
-
-    if(theta_start_r == R_NilValue || TYPEOF(theta_start_r) != REALSXP || LENGTH(theta_start_r) != cov->thetaDim)
-      Rf_error(g->type == GRAPH_NNGP ?
-               "term$theta_starting malformed for nngp term" :
-               "term$theta_starting malformed for gp term");
-
-    for(i = 0; i < cov->thetaDim; i++){
-      cov->theta[i] = REAL(theta_start_r)[i];
-      cov->thetaTune[i] = REAL(theta_tune_r)[i];
-
-      if(cov->thetaTune[i] > 0.0 &&
-         !(cov->thetaLower[i] < cov->theta[i] && cov->theta[i] < cov->thetaUpper[i])){
-        Rf_error(g->type == GRAPH_NNGP ?
-                 "term$theta_starting must lie strictly inside bounds for nngp term" :
-                 "term$theta_starting must lie strictly inside bounds for gp term");
-      }
-    }
+    init_spatial_correlation(cov, controls, term->covModelIndex);
 
     if(g->type == GRAPH_NNGP){
       term->B = (double*)R_alloc(g->totalNnbr > 0 ? g->totalNnbr : 1, sizeof(double));
@@ -1582,13 +1538,16 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
         init_term_state_from_backend(term, cov, s->graphs, s->nGraphs, term_r, s->n);
         term->nCovSets = count;
         const GraphState *g = s->graphs + term->graphIndex;
-        if(groups != R_NilValue && (g->type != GRAPH_AR1 || !g->groupIndex || count != g->nGroups))
-          Rf_error("group covariance sets must match the AR1 series");
+        if(groups != R_NilValue && ((g->type != GRAPH_AR1 && g->type != GRAPH_GP) || !g->groupIndex || count != g->nGroups))
+          Rf_error("group covariance sets must match the process groups");
       } else {
         if(column - 1 != term->cov->index + j)
           Rf_error("group covariance sets must occupy consecutive columns");
         init_process_variance(cov, controls);
-        init_ar1_correlation(cov, controls);
+        if(s->graphs[term->graphIndex].type == GRAPH_GP)
+          init_spatial_correlation(cov, controls, term->covModelIndex);
+        else
+          init_ar1_correlation(cov, controls);
       }
       cov->index = column - 1;
       cov->termIndex = i;

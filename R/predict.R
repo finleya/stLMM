@@ -1071,7 +1071,8 @@ build_existing_support_prediction_backend <- function(object,
         unseen <- setdiff(unique(parent), graph$by_levels)
         if(length(unseen) && !allow_new_levels)
           stop("error: new GP group ", unseen[1L], " for ", graph$by, "; set allow_new_levels = TRUE")
-        coords0 <- cbind(match(parent, c(graph$by_levels, unseen)), coords0)
+        group_levels <- c(graph$by_levels, unseen)
+        coords0 <- cbind(match(parent, group_levels), coords0)
         support <- cbind(graph$group_index, support)
       }
       map <- match_unique_rows(coords0, support)
@@ -1084,7 +1085,7 @@ build_existing_support_prediction_backend <- function(object,
       }
 
       if(!is.null(graph$by)){
-        new_group <- as.integer(new_coords[, 1L])
+        new_group <- factor(new_coords[, 1L], levels = seq_along(group_levels), labels = group_levels)
         new_coords <- new_coords[, -1L, drop = FALSE]
       }
 
@@ -1419,42 +1420,62 @@ simulate_ar1_prediction_nodes <- function(object,
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
-  covariance <- function(set){
-    list(sigma_sq = process_sigma_sq_draws(object, set, draw_index),
-         phi = object$theta_samples[draw_index, process_covariance_columns(set, "phi")])
-  }
-  shared <- if(is.null(term$group_covariance)) covariance(term)
+  shared <- if(is.null(term$group_covariance)) process_covariance_draws(object, term, draw_index, "phi")
   if(is.null(graph$by))
-    return(simulate_ar1_path(shared$sigma_sq, shared$phi, graph$support, w_fit, new_values))
+    return(simulate_ar1_path(shared$sigma_sq, shared$theta[, 1L], graph$support, w_fit, new_values))
 
   if(!length(new_values)) return(matrix(0, length(draw_index), 0L))
   paths <- lapply(new_values, function(series){
     fit <- series$nodes
     pars <- shared
     if(is.null(pars)){
-      pars <- if(length(fit)) covariance(term$group_covariance[[graph$group_index[fit[1L]]]]) else
-        new_ar1_covariance(term, series$group, length(draw_index), object$chain %||% 1L)
+      pars <- if(length(fit))
+        process_covariance_draws(object, term$group_covariance[[graph$group_index[fit[1L]]]], draw_index)
+      else new_group_covariance_draws(term, series$group, length(draw_index), object$chain %||% 1L)
     }
-    simulate_ar1_path(pars$sigma_sq, pars$phi, graph$support[fit], w_fit[, fit, drop = FALSE], series$times)
+    simulate_ar1_path(pars$sigma_sq, pars$theta[, 1L], graph$support[fit], w_fit[, fit, drop = FALSE], series$times)
   })
   do.call(cbind, paths)
 }
 
-new_ar1_covariance <- function(term, group, n, chain){
+process_covariance_draws <- function(object, set, index, parameters = set$theta_names){
+  cols <- process_covariance_columns(set, parameters)
+  theta <- object$theta_samples[index, cols, drop = FALSE]
+  colnames(theta) <- parameters
+  list(sigma_sq = process_sigma_sq_draws(object, set, index), theta = theta)
+}
+
+new_group_covariance_draws <- function(term, group, n, chain){
+  parameters <- term$group_covariance[[1L]]$theta_names
   draws <- list()
-  for(nm in c("sigma_sq", "phi")){
+  for(nm in c("sigma_sq", parameters)){
     value <- term$new_group_fixed[[nm]]
     if(!is.null(value)){
       draws[[nm]] <- rep(if(length(value) == 1L) value else value[chain], n)
     } else {
       pr <- term$new_group_prior[[nm]]
       if(is.null(pr))
-        stop("error: new AR1 group ", group, " needs a term-wide prior for ", term$name, "$", nm)
-      draws[[nm]] <- if(nm == "sigma_sq") prior_variance_draws(pr, n) else
-        stats::runif(n, pr$support[1L], pr$support[2L])
+        stop("error: new ", toupper(term$term_type), " group ", group, " needs a term-wide prior for ", term$name, "$", nm)
+      draws[[nm]] <- if(nm == "sigma_sq") prior_variance_draws(pr, n) else prior_theta_draws(pr, n)
     }
   }
-  draws
+  list(sigma_sq = draws$sigma_sq, theta = do.call(cbind, draws[parameters]))
+}
+
+prior_theta_draws <- function(pr, n){
+  p <- pr$parameters
+  bounds <- pr$support
+  if(pr$family == "uniform") return(stats::runif(n, bounds[1], bounds[2]))
+  if(pr$family == "beta_dist") return(stats::rbeta(n, p[1], p[2]))
+
+  # Invert the truncated CDF in log space, using the upper tail when both
+  # endpoints are above the median. This also handles remote prior supports.
+  cdf <- switch(pr$family, gamma_dist = stats::pgamma, log_normal = stats::plnorm)
+  quantile <- switch(pr$family, gamma_dist = stats::qgamma, log_normal = stats::qlnorm)
+  lower <- cdf(bounds[1], p[1], p[2]) <= 0.5
+  lp <- sort(cdf(bounds, p[1], p[2], lower.tail = lower, log.p = TRUE))
+  log_prob <- lp[2] + log1p(stats::runif(n) * expm1(lp[1] - lp[2]))
+  quantile(log_prob, p[1], p[2], lower.tail = lower, log.p = TRUE)
 }
 
 simulate_ar1_path <- function(sigma_sq, phi, support, w_fit, new_values){
@@ -1506,24 +1527,28 @@ simulate_gp_prediction_nodes <- function(object,
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w <- w_samples_ordered[[term$name]]
-  sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- process_covariance_columns(term, term$theta_names)
-  theta_draws <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
-  colnames(theta_draws) <- term$theta_names
+  shared <- if(is.null(term$group_covariance)) process_covariance_draws(object, term, draw_index)
 
   if(is.null(new_group))
     return(draw_gp_prediction_block(graph$coords_ord, new_coords, w[recover_row, , drop = FALSE],
-                                    sigma_sq, theta_draws, term$cov_model, joint))
+                                    shared$sigma_sq, shared$theta, term$cov_model, joint))
 
   out <- matrix(0, length(draw_index), nrow(new_coords))
   fitted_nodes <- split(seq_along(graph$group_index), graph$group_index)
-  new_nodes <- split(seq_along(new_group), new_group)
+  new_nodes <- split(seq_along(new_group), as.integer(new_group))
   for(id in names(new_nodes)){
     rows <- new_nodes[[id]]
     nodes <- fitted_nodes[[id]] %||% integer()
+    pars <- shared
+    if(is.null(pars)){
+      group <- as.integer(id)
+      pars <- if(length(nodes))
+        process_covariance_draws(object, term$group_covariance[[group]], draw_index)
+      else new_group_covariance_draws(term, levels(new_group)[group], length(draw_index), object$chain %||% 1L)
+    }
     out[, rows] <- draw_gp_prediction_block(
       graph$coords_ord[nodes, , drop = FALSE], new_coords[rows, , drop = FALSE],
-      w[recover_row, nodes, drop = FALSE], sigma_sq, theta_draws, term$cov_model, joint)
+      w[recover_row, nodes, drop = FALSE], pars$sigma_sq, pars$theta, term$cov_model, joint)
   }
   out
 }

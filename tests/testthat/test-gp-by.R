@@ -14,10 +14,12 @@ test_that("one stand reproduces ordinary spatial and space-time GP draws", {
                  priors = list(gp_1 = list(sigma_sq = ig(3, 1))), n_samples = 25, verbose = FALSE)
       r <- recover(f, sub_sample = list(start = 3, thin = 4))
       p <- lapply(c(FALSE, TRUE), function(j) predict(r, nd, joint = j)$mu_samples)
-      list(f$beta_samples, f$sigma_sq_samples, f$theta_samples, r$w_samples, p, .Random.seed)
+      list(f$beta_samples, unname(f$sigma_sq_samples), unname(f$theta_samples), r$w_samples, p, .Random.seed)
     }
-    expect_identical(run(response ~ z:gp(x, y, time, cov_model = model)),
-                     run(response ~ z:gp(x, y, time, by = stand, cov_model = model)), info = model)
+    ordinary <- run(response ~ z:gp(x, y, time, cov_model = model))
+    expect_identical(ordinary, run(response ~ z:gp(x, y, time, by = stand, cov_model = model)), info = model)
+    expect_identical(ordinary, run(response ~ z:gp(x, y, time, by = stand, cov_model = model,
+                                                   cov_params = "separate")), info = model)
   }
 })
 
@@ -72,7 +74,7 @@ test_that("GP graphs use the grouping column and share geometry across kernels",
                                               cov_model = "matern") + gp(x, by = b))
   expect_length(p$graphs, 3)
   expect_error(build(y ~ gp(x, by = factor(a))), "grouping column name")
-  expect_error(build(y ~ gp(x, by = a, cov_params = "separate")), "shared")
+  expect_error(build(y ~ gp(x, by = a, cov_params = "unknown")), "shared")
   expect_error(build(y ~ gp(x, cov_params = "shared")), "requires by")
   d$a[2] <- NA
   expect_error(build(y ~ gp(x, by = a)), "missing values")

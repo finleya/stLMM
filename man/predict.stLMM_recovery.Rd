@@ -59,8 +59,13 @@ the shared covariance or a stand-specific draw from its term-wide prior under
 \code{cov_params = "separate"}. For grouped \code{ar1()}, this option permits a stationary trajectory for an
 unseen group using the shared posterior parameters or, in separate mode,
 the applicable term-wide priors and fixed values.
-For grouped \code{gp()}, a new group draws an independent field under each
-retained draw of the shared covariance parameters.
+For grouped \code{gp()}, a new group draws an independent field. Shared mode
+uses the retained posterior covariance draw. Separate mode draws a variance
+and kernel parameters independently from the term-wide priors for each new
+group and posterior iteration, respecting globally fixed values. All sites in
+that group use the same parameter draw. When only fitted-group overrides
+supply a free parameter's prior, predicting a new group requires a term-wide
+prior for that parameter.
 The option does not permit new fixed-effect factor levels,
 new residual-variance groups, or unsupported structured process locations.}
 \item{joint}{Logical; for new GP or NNGP nodes, whether to draw unique new

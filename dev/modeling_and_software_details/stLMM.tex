@@ -470,9 +470,11 @@ With \texttt{gp(x, y, by = stand)}, the support consists of distinct coordinate 
   \mathop{\rm Cov}(w_{g_i}(s_i),w_{g_j}(s_j)\mid\sigma^2,\theta)
   = \mathbf{1}\{g_i=g_j\}\,\sigma^2\rho_\theta(s_i,s_j).
 \]
+With \texttt{cov\_params = "separate"}, stand $g$ has covariance $\sigma_g^2\bR_g(\theta_g)$. Each $\theta_g$ contains all correlation parameters for the chosen kernel. The term-wide prior applies independently to each stand, and a named stand override replaces the corresponding parameter prior. At each Metropolis proposal the sampler factors each stand's block using its candidate parameter set. Recovery uses the corresponding retained parameter draws.
+
 Each stand occupies consecutive nodes in the term's latent vector. The sampler stores $\sum_g q_g^2$ dense precision values, performs a Cholesky factorization and inversion within each stand, and sums the resulting log determinants. The lower triangles contribute $\sum_g q_g(q_g+1)/2$ entries to the prior precision. The observation map and joint posterior factorization still include every modeled term, so common fixed or random effects can couple stand-level inference.
 
-The same grouping applies to space-time supports. For example, \texttt{gp(x, y, time, by = stand, cov\_model = "sep\_exp")} uses spatial distance in the first two coordinates and temporal lag in the third. Both decay parameters are common across stands. The default \texttt{"exp"} kernel uses Euclidean distance over all supplied coordinates.
+The same grouping applies to space-time supports. For example, \texttt{gp(x, y, time, by = stand, cov\_model = "sep\_exp")} uses spatial distance in the first two coordinates and temporal lag in the third. Both decay parameters are common across stands by default. Separate mode estimates both decays within each stand. The default \texttt{"exp"} kernel uses Euclidean distance over all supplied coordinates.
 
 \subsection{Point-referenced covariance functions}
 \index{covariance functions}
@@ -1908,7 +1910,7 @@ Repeated rows sharing the same new coordinates reuse the simulated node draw. Un
 \end{equation}
 This is exact conditional GP prediction but dense in the number of unique new nodes, so it is intended for small prediction sets.
 
-For a grouped GP, these conditional distributions use only the recovered nodes of the requested stand. A new stand admitted by \texttt{allow\_new\_levels = TRUE} has an empty conditioning set. Its new sites have zero prior mean and covariance $\bC_{nn}^{(b)}$ under the shared parameter draw. Joint prediction draws this field together within a stand. Marginal prediction draws its distinct sites independently. Duplicate site--stand pairs reuse one latent draw under either option.
+For a grouped GP, these conditional distributions use only the recovered nodes of the requested stand. A new stand admitted by \texttt{allow\_new\_levels = TRUE} has an empty conditioning set. Its new sites have zero prior mean. In shared mode, $\bC_{nn}^{(b)}$ uses the common posterior covariance parameters. In separate mode, one set $(\sigma_g^{2(b)},\theta_g^{(b)})$ is drawn for each new stand from the term-wide priors, retaining globally fixed values. These draws respect the same parameter domains and finite prior supports as the fitted model. The set applies to all requested sites and times in that stand at iteration $b$. Joint prediction draws this field together within a stand. Marginal prediction draws its distinct sites independently. Duplicate site--stand pairs reuse one latent draw under either option.
 
 \paragraph{NNGP \texttt{joint = FALSE} new-node prediction.}
 For an NNGP term, each unique new coordinate $s_0$ chooses up to $m$ nearest neighbors from the fitted support only. For space-time NNGP terms, \texttt{st\_scale} is applied only while ranking neighbors by distance: the final coordinate is multiplied by \texttt{st\_scale}, while the spatial coordinates remain on their original scale. This is not automatic standardization of space and time. If spatial coordinates are kilometers and time is years, \texttt{st\_scale = 50} means one year contributes like about 50 kilometers in the neighbor-search distance. All covariance calculations use the original coordinates after the neighbor set is selected. Let $N(s_0)$ be the selected fitted-neighbor set. For posterior draw $b$,
