@@ -647,9 +647,10 @@ static double ar1_logdet_precision(const GraphState *g, const TermState *term)
   const double phi = term->theta[0];
   double out = -g->nNode * std::log(term->sigmaSq);
   if(!g->timeDelta)
-    return out - (g->nNode - 1) * std::log1p(-phi * phi);
+    return out - (g->nNode - g->nSeries) * std::log1p(-phi * phi);
 
   for(int i = 0; i < g->nNode - 1; i++){
+    if(!ar1_has_transition(g, i)) continue;
     const double a = std::pow(phi, g->timeDelta[i]);
     out -= std::log1p(-a * a);
   }

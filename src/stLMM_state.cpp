@@ -105,6 +105,18 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
     
   } else if(std::strcmp(graphTypeName, "ar1") == 0){
     g->type = GRAPH_AR1;
+    g->nSeries = 1;
+    SEXP group = getListElement(graph_r, "group_index");
+    if(group != R_NilValue){
+      if(g->nNode < 1 || TYPEOF(group) != INTSXP || XLENGTH(group) != g->nNode || INTEGER(group)[0] != 1)
+        Rf_error("malformed AR1 series indices");
+      g->ar1Group = INTEGER(group);
+      for(i = 1; i < g->nNode; i++){
+        if(g->ar1Group[i] != g->nSeries && g->ar1Group[i] != g->nSeries + 1)
+          Rf_error("AR1 series must occupy consecutive node ranges");
+        g->nSeries = g->ar1Group[i];
+      }
+    }
     time_delta_r = getListElement(graph_r, "time_delta");
     if(time_delta_r == R_NilValue)
       Rf_error("refit this ordered-support AR1 model before using elapsed time");

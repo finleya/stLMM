@@ -144,6 +144,13 @@ Both separate and collapsed IID sampling support the two scale functions.
 whole-number times in the units of one step, such as calendar years, days,
 or visit numbers. Repeated rows at the same time share a latent state.
 Missing intermediate times contribute their elapsed lag to the correlation.
+Use \code{ar1(year, by = tree)} for independent trajectories conditional on
+one shared stationary variance and lag-one correlation. Each tree has its
+own integer time grid. Repeated observations of a tree in the same year share
+one latent state. \code{cov_params = "shared"} is the supported grouping mode.
+Set priors under the formula term name, for example \code{priors$ar1_1}.
+A formula may include both \code{ar1(year)} and \code{ar1(year, by = tree)}
+to model a common year effect and tree-specific temporal deviations.
 
 \code{gp(coord1, coord2, ..., cov_model = "exp")} adds a dense Gaussian
 process over unique coordinate rows. Spatial covariance models include

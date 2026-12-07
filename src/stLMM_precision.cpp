@@ -139,14 +139,14 @@ void append_ar1_block_pattern_sparse(PatternCol *cols,
                                             GraphState *graph)
 {
   int node, off;
-  (void)graph;
 
   off = term->wOffset;
   for(node = 0; node < term->nNode; node++)
     pattern_col_append(cols, off + node, off + node);
 
   for(node = 0; node < term->nNode - 1; node++)
-    pattern_col_append(cols, off + node, off + node + 1);
+    if(ar1_has_transition(graph, node))
+      pattern_col_append(cols, off + node, off + node + 1);
 }
 
 void append_car_block_pattern_sparse(PatternCol *cols,
@@ -537,7 +537,6 @@ void build_gp_term_cache(SamplerState *s, TermState *term, GraphState *graph)
 void build_ar1_term_cache(SamplerState *s, TermState *term, GraphState *graph)
 {
   int node, off;
-  (void)graph;
 
   off = term->wOffset;
 
@@ -548,7 +547,8 @@ void build_ar1_term_cache(SamplerState *s, TermState *term, GraphState *graph)
     term->ar1DiagCacheIdx[node] = find_M_lat_entry_index(s, off + node, off + node);
 
   for(node = 0; node < term->nNode - 1; node++)
-    term->ar1OffCacheIdx[node] = find_M_lat_entry_index(s, off + node + 1, off + node);
+    if(ar1_has_transition(graph, node))
+      term->ar1OffCacheIdx[node] = find_M_lat_entry_index(s, off + node + 1, off + node);
 }
 
 void build_car_term_cache(SamplerState *s, TermState *term, GraphState *graph)
@@ -896,6 +896,10 @@ void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *gra
     // Initial stationary density, followed by (w_i - a*w_prev)^2 / v_i.
     Mx[term->ar1DiagCacheIdx[0]] += sigmaSqInv;
     for(node = 1; node < term->nNode; node++){
+      if(!ar1_has_transition(graph, node - 1)){
+        Mx[term->ar1DiagCacheIdx[node]] += sigmaSqInv;
+        continue;
+      }
       const double a = std::pow(phi, graph->timeDelta[node - 1]);
       const double prec = sigmaSqInv / ((1.0 - a) * (1.0 + a));
       Mx[term->ar1DiagCacheIdx[node - 1]] += a * a * prec;
@@ -911,12 +915,15 @@ void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *gra
   coff = -phi / den;
 
   for(node = 0; node < term->nNode; node++){
-    diagVal = (node == 0 || node == term->nNode - 1) ? cdiagEnd : cdiagMid;
+    bool left = node > 0 && ar1_has_transition(graph, node - 1);
+    bool right = node + 1 < term->nNode && ar1_has_transition(graph, node);
+    diagVal = left && right ? cdiagMid : (left || right ? cdiagEnd : 1.0);
     Mx[term->ar1DiagCacheIdx[node]] += sigmaSqInv * diagVal;
   }
 
   for(node = 0; node < term->nNode - 1; node++)
-    Mx[term->ar1OffCacheIdx[node]] += sigmaSqInv * coff;
+    if(ar1_has_transition(graph, node))
+      Mx[term->ar1OffCacheIdx[node]] += sigmaSqInv * coff;
 }
 
 void assemble_car_block_into_M(SamplerState *s, TermState *term, GraphState *graph)

@@ -2430,7 +2430,7 @@ int term_prior_block_nnz(TermState *term, GraphState *g)
   if(g->type == GRAPH_AR1){
     if(term->nNode <= 0)
       return 0;
-    return term->nNode + (term->nNode > 1 ? term->nNode - 1 : 0);
+    return term->nNode + (term->nNode - g->nSeries);
   }
 
   if(g->type == GRAPH_GP){

@@ -90,6 +90,8 @@ typedef struct {
   int timeModel;
   int carModel;
   double *timeDelta;
+  const int *ar1Group;
+  int nSeries;
 
   int dim;
   double *coords;
@@ -111,6 +113,11 @@ typedef struct {
   int totalParent;
 
 } GraphState;
+
+inline bool ar1_has_transition(const GraphState *g, int left)
+{
+  return !g->ar1Group || g->ar1Group[left] == g->ar1Group[left + 1];
+}
 
 typedef struct {
   const char *name;

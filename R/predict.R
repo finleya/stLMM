@@ -986,9 +986,36 @@ build_existing_support_prediction_backend <- function(object,
       if(is.null(graph$time_delta))
         stop("error: refit this ordered-support AR1 model before predicting on an integer time axis")
       tt <- ar1_time_index(dat[[time_name]])
-      map <- match(tt, graph$support)
-      new_values <- sort(unique(tt[is.na(map)]))
-      new_id <- match(tt, new_values)
+      if(is.null(graph$by)){
+        map <- match(tt, graph$support)
+        new_values <- sort(unique(tt[is.na(map)]))
+        new_id <- match(tt, new_values)
+      } else {
+        parent <- as.character(ar1_group_column(dat, graph$by))
+        unseen <- setdiff(unique(parent), graph$by_levels)
+        if(length(unseen) && !allow_new_levels)
+          stop("error: new AR1 group ", unseen[1L], " for ", graph$by, "; set allow_new_levels = TRUE")
+        group <- match(parent, c(graph$by_levels, unseen))
+        rows <- split(seq_along(tt), group)
+        nodes <- split(seq_along(graph$support), graph$group_index)
+        map <- new_id <- rep(NA_integer_, length(tt))
+        new_values <- vector("list", length(rows))
+        offset <- 0L
+        group_ids <- as.integer(names(rows))
+        for(j in seq_along(rows)){
+          r <- rows[[j]]
+          g <- group_ids[j]
+          fit <- if(g <= length(nodes)) nodes[[g]] else integer()
+          map[r] <- fit[match(tt[r], graph$support[fit])]
+          r <- r[is.na(map[r])]
+          if(!length(r)) next
+          times <- sort(unique(tt[r]))
+          new_values[[j]] <- list(nodes = fit, times = times)
+          new_id[r] <- offset + match(tt[r], times)
+          offset <- offset + length(times)
+        }
+        new_values <- Filter(Negate(is.null), new_values)
+      }
     } else if(term$term_type %in% c("car", "dagar")){
       spec <- parse_process_call(term$label)
       area_name <- spec$args[1]
@@ -1370,20 +1397,26 @@ simulate_ar1_prediction_nodes <- function(object,
                                           new_values,
                                           w_samples_ordered = NULL){
 
-  n_new <- length(new_values)
-  n_draw <- length(draw_index)
-  out <- matrix(0.0, nrow = n_draw, ncol = n_new)
-
-  if(n_new == 0L)
-    return(out)
-
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
   phi <- object$theta_samples[draw_index, paste0(term$name, "_phi")]
-  support <- graph$support
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
+  if(is.null(graph$by))
+    return(simulate_ar1_path(sigma_sq, phi, graph$support, w_fit, new_values))
 
+  if(!length(new_values)) return(matrix(0, length(draw_index), 0L))
+  paths <- lapply(new_values, function(series){
+    fit <- series$nodes
+    simulate_ar1_path(sigma_sq, phi, graph$support[fit], w_fit[, fit, drop = FALSE], series$times)
+  })
+  do.call(cbind, paths)
+}
+
+simulate_ar1_path <- function(sigma_sq, phi, support, w_fit, new_values){
+  n_new <- length(new_values)
+  n_draw <- length(phi)
+  out <- matrix(0, n_draw, n_new)
   # The prediction map supplies sorted, distinct new times. Condition on the
   # preceding drawn state and, inside a gap, the next recovered fitted state.
   left <- findInterval(new_values, support)

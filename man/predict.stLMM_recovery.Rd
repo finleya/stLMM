@@ -56,7 +56,9 @@ its rows; known groups keep their fitted draws. This uncertainty is included
 in \code{mu_samples}, even when \code{y_samples = FALSE}. Missing group
 labels still error. For iid terms with \code{by}, a new parent uses
 the shared covariance or a stand-specific draw from its term-wide prior under
-\code{cov_params = "separate"}. The option does not permit new fixed-effect factor levels,
+\code{cov_params = "separate"}. For grouped \code{ar1()}, this option permits a stationary trajectory for an
+unseen group using the shared posterior covariance parameters.
+The option does not permit new fixed-effect factor levels,
 new residual-variance groups, or unsupported structured process locations.}
 \item{joint}{Logical; for new GP or NNGP nodes, whether to draw unique new
 nodes with cross-location dependence. The default \code{FALSE} simulates
@@ -161,7 +163,11 @@ on the recovered states and covariance parameters at that iteration. Times
 between fitted states use both endpoints. Times outside the fitted support
 use the elapsed lag from the nearest endpoint. Adding another prediction time
 preserves the marginal distribution at each original time. The joint option
-controls the spatial GP and NNGP simulation methods.
+controls the spatial GP and NNGP simulation methods. With \code{ar1(time, by = group)},
+each path conditions on the recovered states of its own group. In a new
+group the first requested state is drawn from the stationary distribution
+and subsequent states follow the elapsed-time transitions. Request all
+times for a given path together in one prediction call.
 
 For new iid groups, sampling is performed on the linear predictor scale
 before any inverse-link transformation. This is posterior prediction for new

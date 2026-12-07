@@ -55,6 +55,7 @@ reference <- function(be) {
     A[cbind(seq_len(nrow(Z)), t$map)] <- if(is.null(t$x)) 1 else t$x
     if(gr$graph_type == 'ar1') {
       C <- t$sigma_sq_starting * t$theta_starting^abs(outer(gr$support,gr$support,'-'))
+      if(!is.null(gr$group_index)) C <- C * outer(gr$group_index, gr$group_index, '==')
     } else if(gr$graph_type %in% c('car','car_time','dagar','dagar_time')) {
       ns <- if(is.null(gr$n_space)) k else gr$n_space
       rho <- t$theta_starting[1]
@@ -134,11 +135,12 @@ check_known_gaussian_chain <- function(be,ref) {
 }
 if (!identical(Sys.getenv("STLMM_REFERENCE_ONLY"), "1")) {
 results <- list(); case <- 0L
-for(kind in names(forms)) for(structure in c('none','ar1','nngp','gp')) for(weighted in c(FALSE,TRUE)) {
+for(kind in names(forms)) for(structure in c('none','ar1','ar1_by','nngp','gp')) for(weighted in c(FALSE,TRUE)) {
   case <- case+1L
   structured <- switch(structure, none='', ar1='+ ar1(time) + x:ar1(time)',
+    ar1_by='+ ar1(time) + x:ar1(time, by=child)',
     nngp='+ nngp(lon, lat, m=3, cov_model="exp")',gp='+ gp(lon, lat, cov_model="exp")')
-  st <- switch(structure, none=list(),
+  st <- switch(structure, none=list(), ar1_by=,
     ar1=list(ar1_1=list(sigma_sq=fixed(.4),phi=fixed(.6)),ar1_2=list(sigma_sq=fixed(.25),phi=fixed(-.3))),
     nngp=list(nngp_1=list(sigma_sq=fixed(.4),phi=fixed(2))),
     gp=list(gp_1=list(sigma_sq=fixed(.4),phi=fixed(2))))

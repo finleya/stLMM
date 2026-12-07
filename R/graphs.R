@@ -186,6 +186,9 @@ build_graph_key <- function(spec, defaults = list(), formula_env = NULL){
   args <- trimws(spec$args)
   args_str <- paste(args, collapse = ",")
 
+  if(fun == "ar1" && !is.null(spec$params$by))
+    return(paste("ar1", args_str, "by", encodeString(spec$params$by, quote = '"'), sep = "|"))
+
   if(identical(fun, "car")){
     graph_obj <- spec$params$graph %||% "graph"
     graph_id <- spec$params$graph_id %||% spec$params$id %||% ""
@@ -264,8 +267,7 @@ build_graph_key <- function(spec, defaults = list(), formula_env = NULL){
     return(paste(fun, args_str, graph_tag, graph_id, ordering_tag, time_model, sep = "::"))
   }
 
-  ## grouping does not affect graph structure for currently implemented
-  ## process graphs; it only affects term-level mapping / replication.
+  ## Remaining process graphs use one support for the observations.
   group_str <- "_obs"
 
   ## merge defaults with supplied params
@@ -696,27 +698,31 @@ ar1_time_index <- function(x){
   as.double(x)
 }
 
-make_ar1_graph <- function(time_values){
+ar1_group_column <- function(data, by){
+  if(!by %in% names(data)) stop("error: AR1 grouping column ", by, " is missing")
+  x <- data[[by]]
+  if(!is.atomic(x) || !is.null(dim(x)) || anyNA(x))
+    stop("error: AR1 grouping column ", by, " must be a vector without missing values")
+  x
+}
 
-  if(length(time_values) < 1L)
-    stop("error: empty time domain")
+make_ar1_graph <- function(support, group_index = NULL){
+  if(!length(support)) stop("error: empty time domain")
+  if(length(support) < 2L) warning("ar1 graph has fewer than 2 unique time points")
 
-  u <- sort(unique(time_values), na.last = NA)
-
-  if(length(u) < 2L)
-    warning("ar1 graph has fewer than 2 unique time points")
-
-  if(anyDuplicated(u))
-    stop("error: AR1 support points must be unique")
-
+  gaps <- diff(as.double(support))
+  # Between groups there is no transition. A unit placeholder lets the
+  # native code retain its fast path when all within-group gaps are one.
+  if(!is.null(group_index)) gaps[diff(group_index) != 0L] <- 1
   out <- list(
     graph_type = "ar1",
-    time_delta = diff(as.double(u)),
-    n = length(u),
-    support = u,
+    time_delta = gaps,
+    n = length(support),
+    support = support,
     coord_dim = 1L,
     params = list()
   )
+  out$group_index <- group_index
 
   class(out) <- "stLMM_graph"
   out

@@ -90,6 +90,11 @@ parse_process_call <- function(lbl, formula_env = NULL){
   if(!is.null(formula_env)){
     for(key in setdiff(keys[nzchar(keys)], "scale_by")){
       arg <- pieces[[key]]
+      if(fun == "ar1" && key == "by"){
+        if(!is.symbol(arg)) stop("error: ar1() by must be a grouping column name")
+        params$by <- as.character(arg)
+        next
+      }
       params[[key]] <- if(identical(key, "time_model") && is.symbol(arg))
         as.character(arg) else tryCatch(eval(arg, formula_env), error = function(e) deparse1(arg))
     }
@@ -449,41 +454,39 @@ build_ar1_components <- function(spec, data, warn = TRUE){
   if(!time_name %in% names(data))
     stop("error: time variable ", time_name, " not found in data")
 
-  tt <- data[[time_name]]
+  tt <- ar1_time_index(data[[time_name]])
+  by <- spec$params$by
+  bad <- setdiff(names(spec$params), c("by", "cov_params"))
+  if(length(bad)) stop("error: unknown ar1() parameter: ", paste(bad, collapse = ", "))
+  if(!is.null(spec$params$cov_params) && is.null(by)) stop("error: ar1() cov_params requires by")
+  if(!identical(spec$params$cov_params %||% "shared", "shared"))
+    stop('error: grouped ar1() currently supports cov_params = "shared"')
 
-  if(length(spec$params)){
-    bad <- names(spec$params)
-    stop(
-      "error: ar1() does not currently accept formula-level parameters: ",
-      paste(bad, collapse = ", "),
-      ". Correlation parameter(s) are handled later, and variance scaling is handled separately."
-    )
+  if(is.null(by)){
+    support <- sort(unique(tt))
+    graph <- make_ar1_graph(support)
+    map <- match(tt, support)
+  } else {
+    group <- factor(ar1_group_column(data, by))
+    # Consecutive node indices within a group keep each AR precision tridiagonal.
+    ord <- order(group, tt)
+    id <- as.integer(group)[ord]
+    first <- c(TRUE, diff(id) != 0L | diff(tt[ord]) != 0)
+    graph <- make_ar1_graph(tt[ord][first], id[first])
+    graph$by <- by
+    graph$by_levels <- levels(group)
+    map <- integer(length(tt))
+    map[ord] <- cumsum(first)
   }
-
-  tt <- ar1_time_index(tt)
-  support <- sort(unique(tt))
-
-  n_obs <- length(tt)
-  n_node <- length(support)
-
-  if(warn && n_node < n_obs){
-    warning(
-      sprintf(
-        "duplicated time values detected in ar1(%s); fitting latent process on %d unique time points (from %d observations)",
-        time_name,
-        n_node,
-        n_obs
-      ),
-      call. = FALSE
-    )
+  graph$time_col <- time_name
+  if(warn && graph$n < length(tt)){
+    msg <- if(is.null(by))
+      sprintf("duplicated time values detected in ar1(%s); fitting latent process on %d unique time points (from %d observations)",
+              time_name, graph$n, length(tt)) else
+      sprintf("duplicated group-time pairs detected in ar1(%s, by = %s); fitting %d latent states for %d observations",
+              time_name, by, graph$n, length(tt))
+    warning(msg, call. = FALSE)
   }
-
-  map <- match(tt, support)
-
-  if(anyNA(map))
-    stop("error: AR1 time mapping produced NA values")
-
-  graph <- make_ar1_graph(support)
 
   list(
     graph = graph,

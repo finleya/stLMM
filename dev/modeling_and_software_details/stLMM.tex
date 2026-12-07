@@ -512,6 +512,22 @@ when observation times have gaps. Its log determinant is
 With one fitted time, the sum is empty. For observations in 2001 and 2005,
 the transition coefficient is $\phi^4$.
 
+For \texttt{ar1(year, by = tree)}, let $w_{gi}$ denote the state of tree $g$
+at its $i$th distinct observed year $t_{gi}$. Conditional on $\sigma_k^2$
+and $\phi$, the trajectories are independent and
+\[
+ \operatorname{Cov}(w_{gi},w_{hj}) =
+ \mathbf{1}(g=h)\,\sigma_k^2\phi^{|t_{gi}-t_{hj}|}.
+\]
+The observation map indexes represented tree--year pairs. Each tree occupies
+a contiguous range of nodes with its own initial stationary density. Its
+precision and log determinant follow Equation~\eqref{eq:logdet-ar1} on its
+own grid. For $q$ nodes in $G$ trees, the combined precision has $q$ diagonal
+entries and $q-G$ within-tree edges in the stored triangle. The term contributes
+one variance and one correlation to the sampler. Joint prediction uses the
+same transitions within each tree. With \texttt{allow\_new\_levels = TRUE},
+a new tree starts from the stationary distribution at its first requested time.
+
 \subsection{CAR terms}
 \index{CAR}
 \index{car@\texttt{car()}}

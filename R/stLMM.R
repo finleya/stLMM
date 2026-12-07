@@ -2017,6 +2017,11 @@ stLMM <- function(formula, data = parent.frame(),
                     status = "updating"
                 )
             )
+            if(type_i == "ar1" && !is.null(graph_i$by)){
+                process_term_description[[i]]$by <- graph_i$by
+                process_term_description[[i]]$by_levels <- graph_i$by_levels
+                process_term_description[[i]]$cov_params <- "shared"
+            }
         }
         names(process_term_description) <- vapply(process_term_description, `[[`, character(1), "name")
     }
