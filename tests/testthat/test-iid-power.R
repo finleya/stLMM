@@ -75,8 +75,8 @@ test_that("a fixed whole-IID power reproduces transformed random slopes", {
   d$mz <- d$m * d$z
   d$y <- cos(seq_len(nrow(d))); d$y[7] <- NA
   for(collapsed in c(FALSE, TRUE)){
-    base <- y ~ 0 + iid(g, ~ 0 + m + mz, by = stand, cov_model = "independent")
-    scaled <- y ~ 0 + iid(g, ~ 1 + z, by = stand, cov_model = "independent",
+    base <- y ~ 0 + iid(g, ~ 0 + m + mz, by = stand, cov_params = "separate", cov_model = "independent")
+    scaled <- y ~ 0 + iid(g, ~ 1 + z, by = stand, cov_params = "separate", cov_model = "independent",
                           scale_by = power_scale(x, 2))
     run <- function(form, power){
       set.seed(2147)
@@ -140,7 +140,7 @@ test_that("IID power identification accounts for independent parent baselines", 
   d <- data.frame(y = 1:6, g = rep(letters[1:3], 2), stand = rep(c("A", "B"), each = 3),
                   x = rep(c(1, 2), each = 3))
   pr <- list(iid_1 = list(sigma_sq = ig(4, 1), scale_delta = normal()))
-  f <- y ~ iid(g, by = stand, scale_by = power_scale(x, 1))
+  f <- y ~ iid(g, by = stand, cov_params = "separate", scale_by = power_scale(x, 1))
   expect_error(stLMM(f, d, priors = pr, n_samples = 5, verbose = FALSE), "identify")
   d$x[2] <- 1.5
   fit <- stLMM(f, d, priors = pr, n_samples = 8, verbose = FALSE)
@@ -154,7 +154,7 @@ test_that("private IID powers follow covariance ownership under by_term", {
   pr <- list(iid_1 = list(sigma_sq = log_normal(-.3, .6), scale_delta = normal()))
   for(collapsed in c(FALSE, TRUE)){
     for(by in c(FALSE, TRUE)){
-      f <- if(by) y ~ iid(g, by = stand, scale_by = power_scale(x, 1)) else
+      f <- if(by) y ~ iid(g, by = stand, cov_params = "separate", scale_by = power_scale(x, 1)) else
         y ~ iid(g, scale_by = power_scale(x, 1))
       fit <- stLMM(f, d, priors = pr, n_samples = 25, collapse_iid = collapsed,
                    metropolis = "by_term", warmup = FALSE, verbose = FALSE)

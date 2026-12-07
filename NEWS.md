@@ -1,5 +1,11 @@
 # Development version
 
+- Grouped IID terms now share covariance parameters across groups by default.
+  Use `cov_params = "separate"` to reproduce earlier fits with group-specific
+  variances or covariance matrices. Separate parameters support named group
+  prior overrides. With `allow_new_levels = TRUE`, prediction to a new group
+  uses the shared posterior covariance or the applicable term-wide prior.
+
 - Standalone AR(1) terms use differences between whole-number time indices
   in fitting and prediction. For a process indexed by visits, supply visit
   numbers. Refit previous ordered-support AR(1) models for this convention.

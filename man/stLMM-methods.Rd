@@ -214,7 +214,7 @@ Working with Posterior Distributions}. R package.
 }
 \examples{
 \dontrun{
-# fit has iid(stand) + iid(plot, ~ 1 + x, by = stand)
+# fit has iid(stand) + iid(plot, ~ 1 + x, by = stand, cov_params = "separate")
 summary(fit, type = "combined", coefficients = "(Intercept)",
         terms = c("iid_1", "iid_2"), burn = 1000,
         diagnostic_method = "rank")

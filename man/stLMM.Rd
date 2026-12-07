@@ -204,16 +204,13 @@ including the diagonal, column by column, in iid term order. Columns are named
 The old scalar iid output names and ordering are preserved.
 Independent coefficient formulas expand into scalar blocks in coefficient order;
 their output names include \code{[coefficient="x"]}, for example.
-Each scalar or unstructured block with \code{by} expands by represented parent, ordered
-by the parent's factor levels (or the levels of \code{factor(parent)}).
-Within each block, child levels and coefficients retain their usual order.
-Output names identify the parent, for example
-\code{iid_1[stand="north"]_sigma_sq} or
-\code{iid_2[stand="north"]_cov[x,(Intercept)]}.
-Each block has an entry in \code{term_description$random_effects$terms},
-with \code{formula_term}, \code{by}, \code{by_level}, and \code{by_levels}
-identifying its original term and parent support. Input priors and starting
-values remain keyed by the original formula term name.
+Grouped IID terms record \code{cov_params} and \code{by_levels} in
+\code{term_description$random_effects$terms}. In shared mode the sampler
+indexes the observed parent--child pairs in \code{level_pairs}. In separate
+mode there is one block per represented parent, ordered by parent factor
+level, and \code{by_level} identifies that parent. Sample columns include
+the parent label in separate mode, e.g. \code{iid_2[stand="north"]_cov[x,(Intercept)]}.
+Input controls use the original formula term name.
 
 \code{timing$backend} contains \code{proc.time()} CPU and elapsed wall-time
 differences around the entire compiled call. \code{timing$phases} is a named

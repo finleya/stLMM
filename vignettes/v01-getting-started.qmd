@@ -221,7 +221,7 @@ independent_fit <- stLMM(
 )
 ```
 
-With matching priors, this is the same model as `iid(group) + x:iid(group)` and uses the same scalar iid sampler. A single `sigma_sq = ig(3, 1)` also applies those hyperparameters independently to each variance; it does not tie the variances together. Coefficient names in a named prior list must match exactly, including case. Output names identify coefficients, such as `iid_1[coefficient="x"]_sigma_sq`; combined summaries select the formula term with `terms = "iid_1"`. Adding `by = stand` gives each stand its own intercept and slope variances with the supplied IG priors.
+With matching priors, this is the same model as `iid(group) + x:iid(group)` and uses the same scalar iid sampler. A single `sigma_sq = ig(3, 1)` also applies those hyperparameters independently to each variance; it does not tie the variances together. Coefficient names in a named prior list must match exactly, including case. Output names identify coefficients, such as `iid_1[coefficient="x"]_sigma_sq`; combined summaries select the formula term with `terms = "iid_1"`. With grouped plots, `cov_params = "separate"` estimates those variances separately for each stand.
 
 ### Prediction for new groups
 
@@ -236,11 +236,11 @@ Both rows share the same simulated intercept and slope within each posterior dra
 
 ### Parent-specific child effects
 
-To allow child-effect distributions to differ among parents, use `by`:
+To estimate a separate plot covariance for each stand, specify `cov_params = "separate"`.
 
 ```r
 stand_fit <- stLMM(
-  y ~ x + iid(stand) + iid(plot, ~ 1 + x, by = stand), data = stand_data,
+  y ~ x + iid(stand) + iid(plot, ~ 1 + x, by = stand, cov_params = "separate"), data = stand_data,
   priors = list(
     iid_1 = list(sigma_sq = ig(2, 1)),
     iid_2 = list(covariance = iw(4, diag(2)))
@@ -249,9 +249,9 @@ stand_fit <- stLMM(
 )
 ```
 
-This example assumes `stand_data` contains `y`, `x`, `stand`, and `plot`. Each `(stand, plot)` pair gets its own coefficient vector, so plot labels can repeat across stands. Each stand has a separate child covariance matrix with an independent copy of the supplied IW prior. The `iid(stand)` term adds stand intercepts; it is optional. For scalar child intercepts, use `iid(plot, by = stand)` with an IG prior instead.
+This example assumes `stand_data` contains `y`, `x`, `stand`, and `plot`. Each `(stand, plot)` pair gets its own coefficient vector, so plot labels can repeat across stands. Each stand has a separate child covariance matrix with an independent copy of the supplied IW prior. The `iid(stand)` term adds stand intercepts; it is optional. For scalar child intercepts, use `iid(plot, by = stand, cov_params = "separate")` with an IG prior instead.
 
-Only parent-child pairs represented by data rows enter a `by` term, including rows with missing responses. Input priors and starting values use the original term names (`iid_1`, `iid_2`); output names identify each parent, such as `iid_2[stand="north"]_cov[x,(Intercept)]`. Prediction to a new plot within a represented stand requires `allow_new_levels = TRUE` and uses that stand's posterior covariance. Prediction to a new stand errors, including with this flag enabled.
+Only parent-child pairs represented by data rows enter a `by` term, including rows with missing responses. Input priors and starting values use the original term names (`iid_1`, `iid_2`); output names identify each parent, such as `iid_2[stand="north"]_cov[x,(Intercept)]`. Prediction to a new plot within a represented stand requires `allow_new_levels = TRUE` and uses that stand's posterior covariance. For a new stand, the same flag draws one covariance from the term-wide IW prior per posterior iteration. With the default `cov_params = "shared"`, all stands instead use the shared posterior covariance.
 
 ### Combined coefficient summaries
 

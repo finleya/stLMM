@@ -52,7 +52,7 @@ make_data <- function(i) {
   covariance_truth <- list(iid_1=S)
   if(name=='independent100') formula <- y~x+iid(group,~1+x,cov_model='independent')
   if(name=='by100') {
-    formula <- y~x+iid(group,~1+x,by=parent)
+    formula <- y~x+iid(group,~1+x,by=parent,cov_params="separate")
     covariance_truth$iid_1 <- setNames(matrices,levels(d$parent))
   }
   if(name=='crossed300') {

@@ -86,7 +86,7 @@ The entries show the random-effect terms to add.
 | Correlated intercept and slope | `iid(group, ~ 1 + x)` | <code>(1 + x &#124; group)</code> |
 | Crossed site and observer intercepts | `iid(site) + iid(observer)` | <code>(1 &#124; site) + (1 &#124; observer)</code> |
 | Plots nested in stands, shared plot variance | `iid(stand) + iid(stand_plot)` | <code>(1 &#124; stand) + (1 &#124; stand_plot)</code> |
-| Plots nested in stands, variance by stand | `iid(stand) + iid(plot, by = stand)` | Separate indicator-weighted plot terms; see the `by` example. |
+| Plots nested in stands, variance by stand | `iid(stand) + iid(plot, by = stand, cov_params = "separate")` | Separate indicator-weighted plot terms; see the `by` example. |
 
 For the nested model with a shared child variance, create a globally unique
 child identifier first:
@@ -98,8 +98,9 @@ dat$stand_plot <- interaction(dat$stand, dat$plot, drop = TRUE)
 The matching `lme4` shorthand is `(1 | stand/plot)`, which expands to parent
 and parent–child intercept terms. Plot labels such as `p01` can repeat across
 stands, but `iid(plot)` alone would treat all occurrences of `p01` as the same
-group. `by = stand` distinguishes the nested parent–plot pairs internally
-and estimates separate plot-effect variance parameters for each stand.
+group. `iid(plot, by = stand)` indexes the nested stand–plot pairs directly
+and shares one plot variance across stands. Add `cov_params = "separate"`
+to estimate a plot variance for each stand.
 
 With matching variance priors, the two independent coefficient forms use the same
 scalar sampler. The correlated form uses an IW covariance prior. Covariates
@@ -615,7 +616,7 @@ $$
 v_{sp}\sim N(0,\sigma_{p,s}^2).
 $$
 
-`iid(plot, by = stand)` estimates these 12 variances. It does not add stand
+`iid(plot, by = stand, cov_params = "separate")` estimates these 12 variances. It does not add stand
 intercepts automatically; `iid(stand)` supplies those. The same IG prior is
 applied independently to each plot variance. These variances are neither
 constrained equal nor linked by an estimated hyperprior.
@@ -629,7 +630,7 @@ by_dat <- by_sim$data
 ```{r fit-by-stlmm}
 by_st_time <- system.time({
   by_st <- stLMM(
-    y ~ x + iid(stand) + iid(plot, by = stand), by_dat,
+    y ~ x + iid(stand) + iid(plot, by = stand, cov_params = "separate"), by_dat,
     priors = list(resid = list(tau_sq = ig(2, 0.5)),
                   iid_1 = list(sigma_sq = ig(2, 0.5)),
                   iid_2 = list(sigma_sq = ig(2, 0.5))),
@@ -722,7 +723,7 @@ prior sensitivity accordingly.
 For correlated child intercepts and slopes, use:
 
 ```r
-y ~ x + iid(stand) + iid(plot, ~ 1 + x, by = stand)
+y ~ x + iid(stand) + iid(plot, ~ 1 + x, by = stand, cov_params = "separate")
 ```
 
 That model has a separate IW covariance block for each stand; it does not
@@ -732,8 +733,7 @@ one term such as `(0 + in_s01 + x_s01 | plot)` per stand, where
 
 For prediction, a new plot in a represented stand requires
 `allow_new_levels = TRUE` and uses that stand's posterior child distribution.
-A new stand is rejected even with that flag: the fitted model has no estimated
-child distribution for it. These rules are described in the
+For a new stand, the same flag draws its variance or covariance from the term-wide prior at each posterior iteration. These rules are described in the
 [prediction reference](../reference/predict.stLMM_recovery.html).
 
 ## Combined coefficients and diagnostics {#combined-coefficients}

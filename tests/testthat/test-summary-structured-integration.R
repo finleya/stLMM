@@ -105,8 +105,8 @@ test_that("iid summaries, recovery, and prediction compose with structured proce
       expect_error(predict(thin, nd, scale = "link"), "allow_new_levels", info = label)
       new <- predict(thin, nd, allow_new_levels = TRUE, scale = "link")
       for(ch in new$chains) expect_identical(ch$mu_samples[,1], ch$mu_samples[,2], info = label)
-      expect_error(predict(thin, transform(nd, parent = "new_parent"), allow_new_levels = TRUE),
-                    "new parent", info = label)
+      expect_error(predict(thin, transform(nd, parent = "new_parent")),
+                    "new parent|new grouping", info = label)
       expect_error(predict(thin, transform(nd, child = NA_character_), allow_new_levels = TRUE),
                     "missing", info = label)
       expect_error(predict(thin, transform(nd, parent = NA_character_), allow_new_levels = TRUE),

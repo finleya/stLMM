@@ -928,8 +928,9 @@ build_existing_support_prediction_backend <- function(object,
       group_values <- as.character(dat[[g]])
       if(anyNA(group_values))
         stop("error: grouping factor ", g, " in newdata contains missing values; supply explicit group labels")
-      rows <- iid_prediction_rows(term, dat)
-      new_levels <- setdiff(unique(group_values[rows]), lev)
+      rows <- iid_prediction_rows(term, dat, allow_new_levels)
+      keys <- iid_prediction_levels(term, dat)
+      new_levels <- setdiff(unique(keys[rows]), lev)
       if(length(new_levels) && !allow_new_levels)
         stop("error: new grouping levels for grouping factor ", g,
              "; set allow_new_levels = TRUE to sample their effects")
@@ -1316,7 +1317,7 @@ build_prediction_Z <- function(dat, re_terms, Z_fit, allow_new_levels = FALSE){
       stop("error: iid slope covariate ", nm, " missing from newdata")
     iid_numeric_covariate(dat[[nm]], n, paste0("iid slope covariate ", nm, " in newdata"))
   }), slope_names)
-  active_rows <- lapply(re_terms, iid_prediction_rows, dat = dat)
+  active_rows <- lapply(re_terms, iid_prediction_rows, dat = dat, allow_new_levels = allow_new_levels)
   n_value <- sum(vapply(seq_along(re_terms), function(i)
     length(active_rows[[i]]) * length(re_terms[[i]]$coefficients), integer(1)))
   ii <- integer(n_value)
@@ -1327,13 +1328,13 @@ build_prediction_Z <- function(dat, re_terms, Z_fit, allow_new_levels = FALSE){
 
   for(b in seq_along(re_terms)){
     term <- re_terms[[b]]
-    group_values <- as.character(dat[[term$grouping_factor]])
     lev <- term$levels
+    level_indices <- match(iid_prediction_levels(term, dat), lev)
     coef_names <- term$coefficients
     n_coef <- length(coef_names)
 
     for(i in active_rows[[b]]){
-      level_index <- match(group_values[i], lev)
+      level_index <- level_indices[i]
       if(is.na(level_index)){
         if(allow_new_levels) next
         stop("error: new grouping levels require allow_new_levels = TRUE")
@@ -1753,7 +1754,14 @@ gp_correlation <- function(cov_model, theta, h, u, spatial_dim = 1L){
 
 
 # Parent-specific blocks contribute only to rows belonging to that fitted parent.
-iid_prediction_rows <- function(term, dat){
+iid_prediction_levels <- function(term, dat){
+  child <- as.character(dat[[term$grouping_factor]])
+  if(identical(term$cov_params, "shared"))
+    return(iid_pair_labels(dat[[term$by]], child))
+  child
+}
+
+iid_prediction_rows <- function(term, dat, allow_new_levels = FALSE){
   if(is.null(term$by)) return(seq_len(nrow(dat)))
   if(!term$by %in% names(dat))
     stop("error: iid parent variable ", term$by, " missing from newdata")
@@ -1763,17 +1771,53 @@ iid_prediction_rows <- function(term, dat){
   if(anyNA(parent))
     stop("error: iid parent variable ", term$by, " in newdata contains missing values")
   parent <- as.character(parent)
-  if(any(!parent %in% term$by_levels))
+  if(any(!parent %in% term$by_levels) && (!allow_new_levels || is.null(term$cov_params)))
     stop("error: new parent levels for iid by variable ", term$by,
-         " are not supported, including with allow_new_levels = TRUE")
+         if(is.null(term$cov_params)) "; refit to predict new parents" else "; set allow_new_levels = TRUE")
+  if(identical(term$cov_params, "shared")) return(seq_len(nrow(dat)))
   which(parent == term$by_level)
+}
+
+iid_prior_variance_draws <- function(pr, n){
+  p <- pr$parameters
+  switch(pr$family,
+         ig = 1 / stats::rgamma(n, p[1], rate = p[2]),
+         gamma_dist = stats::rgamma(n, p[1], rate = p[2]),
+         log_normal = stats::rlnorm(n, p[1], p[2]),
+         half_normal = stats::rnorm(n, sd = p[1])^2,
+         half_t = (p[2] * stats::rt(n, df = p[1]))^2)
+}
+
+# Bartlett decomposition for an IW covariance, including noninteger df > k-1.
+iid_prior_covariance_factor <- function(pr){
+  k <- nrow(pr$parameters$scale)
+  A <- matrix(0, k, k)
+  diag(A) <- sqrt(stats::rchisq(k, pr$parameters$df - seq_len(k) + 1))
+  A[lower.tri(A)] <- stats::rnorm(k * (k - 1L) / 2)
+  forwardsolve(A, chol(pr$parameters$scale))
 }
 
 add_new_iid_prediction <- function(mu, object, newdata, draw_index){
   if(!is.data.frame(newdata)) newdata <- as.data.frame(newdata)
-  for(term in object$term_description$random_effects$terms){
-    group <- as.character(newdata[[term$grouping_factor]])
-    active_rows <- iid_prediction_rows(term, newdata)
+  terms <- object$term_description$random_effects$terms
+  # Each separate coefficient block needs one new parameter draw per unseen
+  # parent and posterior iteration. Only its first fitted parent supplies the template.
+  for(term in terms){
+    if(!identical(term$cov_params, "separate") || term$by_level != term$by_levels[1L]) next
+    unseen <- setdiff(as.character(newdata[[term$by]]), term$by_levels)
+    for(parent in unseen){
+      term$by_level <- parent
+      term$levels <- character()
+      term$unseen_parent <- TRUE
+      if(is.null(term$new_parent_prior) && is.null(term$new_parent_fixed))
+        stop("error: new parent ", parent, " needs a term-wide prior for ", term$name,
+             if(is.null(term$covariance)) " sigma_sq" else " covariance")
+      terms[[length(terms) + 1L]] <- term
+    }
+  }
+  for(term in terms){
+    group <- iid_prediction_levels(term, newdata)
+    active_rows <- iid_prediction_rows(term, newdata, TRUE)
     new_levels <- setdiff(unique(group[active_rows]), term$levels)
     if(!length(new_levels)) next
     rows <- active_rows[group[active_rows] %in% new_levels]
@@ -1790,20 +1834,35 @@ add_new_iid_prediction <- function(mu, object, newdata, draw_index){
     power <- if(!is.null(binding)) term_scale_draws(binding, object, draw_index, newdata, nrow(newdata), rows)
     if(!is.null(power) && !is.matrix(power)) design <- design * power
     if(!is.null(term$covariance)){
-      sample_names <- iid_covariance_sample_names(term)
-      draws <- object$iid_covariance_samples[draw_index, sample_names, drop = FALSE]
+      if(!isTRUE(term$unseen_parent))
+        draws <- object$iid_covariance_samples[draw_index, iid_covariance_sample_names(term), drop = FALSE]
       covariance <- matrix(0, k, k)
       lower <- lower.tri(covariance, diag = TRUE)
       for(s in seq_along(draw_index)){
-        covariance[lower] <- draws[s, ]
-        covariance[upper.tri(covariance)] <- t(covariance)[upper.tri(covariance)]
-        b <- matrix(stats::rnorm(length(new_levels) * k), ncol = k) %*% chol(covariance)
+        if(!isTRUE(term$unseen_parent)){
+          covariance[lower] <- draws[s, ]
+          covariance[upper.tri(covariance)] <- t(covariance)[upper.tri(covariance)]
+          factor <- chol(covariance)
+        } else if(!is.null(term$new_parent_fixed)){
+          factor <- chol(term$new_parent_fixed)
+        } else {
+          factor <- iid_prior_covariance_factor(term$new_parent_prior)
+        }
+        b <- matrix(stats::rnorm(length(new_levels) * k), ncol = k) %*% factor
         effect <- rowSums(b[index, , drop = FALSE] * design)
         if(is.matrix(power)) effect <- effect * power[s, ]
         mu[s, rows] <- mu[s, rows] + effect
       }
     } else {
-      variance <- object$iid_sigma_sq_samples[draw_index, paste0(term$name, "_sigma_sq")]
+      variance <- if(!isTRUE(term$unseen_parent)){
+        object$iid_sigma_sq_samples[draw_index, paste0(term$name, "_sigma_sq")]
+      } else if(!is.null(term$new_parent_fixed)){
+        value <- term$new_parent_fixed
+        if(length(value) > 1L) value <- value[object$chain]
+        rep(value, length(draw_index))
+      } else {
+        iid_prior_variance_draws(term$new_parent_prior, length(draw_index))
+      }
       for(s in seq_along(draw_index)){
         b <- stats::rnorm(length(new_levels), sd = sqrt(variance[s]))
         effect <- b[index] * design[, 1L]

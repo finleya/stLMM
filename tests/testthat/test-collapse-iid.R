@@ -45,7 +45,7 @@ test_that("IID strategy selection is explicit and preserves the default", {
 
 test_that("collapsed tuning follows coefficient and parent controls", {
   d <- collapsed_iid_data()
-  form <- y ~ x + iid(group, ~ 1 + x, cov_model = "independent", by = parent) +
+  form <- y ~ x + iid(group, ~ 1 + x, cov_model = "independent", by = parent, cov_params = "separate") +
     iid(parent, ~ 1 + x)
   make <- function(tuning, ...)
     stLMM(form, d, priors = list(iid_1 = list(sigma_sq = ig(3, 1)),
@@ -142,7 +142,7 @@ test_that("public IID covariance controls enter every Metropolis blocking scheme
     process_variance = c(1L, 9L, 1L), scalar = rep(1L, 11))
   for(blocking in names(dimensions)){
     f <- stLMM(y ~ x + iid(group, ~ 1 + x, cov_model = "independent") +
-      iid(group, ~ 1 + x, by = parent) + ar1(time), d,
+      iid(group, ~ 1 + x, by = parent, cov_params = "separate") + ar1(time), d,
       priors = list(iid_1 = list(sigma_sq = ig(3, 1)),
         iid_2 = list(covariance = iw(4, diag(2))),
         ar1_1 = list(sigma_sq = ig(3, 1), phi = uniform(-.8, .8))),

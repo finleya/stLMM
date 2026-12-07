@@ -54,9 +54,9 @@ population distribution using each retained posterior variance or covariance
 draw. One vector is sampled per distinct new group per draw and reused across
 its rows; known groups keep their fitted draws. This uncertainty is included
 in \code{mu_samples}, even when \code{y_samples = FALSE}. Missing group
-labels still error. For iid terms with \code{by}, only new children within
-represented parents are supported; a new parent level errors even with this
-option enabled. The option does not permit new fixed-effect factor levels,
+labels still error. For iid terms with \code{by}, a new parent uses
+the shared covariance or a stand-specific draw from its term-wide prior under
+\code{cov_params = "separate"}. The option does not permit new fixed-effect factor levels,
 new residual-variance groups, or unsupported structured process locations.}
 \item{joint}{Logical; for new GP or NNGP nodes, whether to draw unique new
 nodes with cross-location dependence. The default \code{FALSE} simulates
@@ -173,10 +173,11 @@ in the same prediction call.
 For \code{iid(child, by = parent)} and coefficient-formula variants,
 \code{newdata} must contain both grouping variables. Children are matched
 by their parent-child pair. Repeated rows for a new pair share one draw;
-the same child label in different parents receives separate draws using
-each parent's posterior variance or covariance. A child observed in one
-parent may still be new in another. Parent levels must have been represented
-by rows in the fitting data, even when \code{allow_new_levels = TRUE}.
+identical child labels in different parents receive distinct effects. With
+separate covariances, each unseen parent receives one covariance draw per
+posterior iteration from the term-wide prior, shared by its new children.
+Globally fixed parameters retain their specified values. Prediction reports
+the parent and parameter if a required term-wide prior is missing.
 
 When \code{return_w_samples = TRUE}, recovered-process prediction objects also
 contain \code{w_samples}, a named list with one matrix per process term. Each

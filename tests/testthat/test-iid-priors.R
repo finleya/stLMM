@@ -26,7 +26,7 @@ test_that('scalar IID priors retain their family and scale in both strategies', 
 
 test_that('mixed IG, nonconjugate and IW terms share the existing blocking machinery', {
   d <- iid_prior_data()
-  form <- y ~ x + iid(group, ~ 1 + x, cov_model = 'independent', by = parent) +
+  form <- y ~ x + iid(group, ~ 1 + x, cov_model = 'independent', by = parent, cov_params = "separate") +
     iid(parent, ~ 1 + x) + ar1(time)
   pr <- list(iid_1 = list(sigma_sq = list('(Intercept)' = ig(3, 1), x = half_t(4, .8))),
     iid_2 = list(covariance = iw(4, diag(2))))
@@ -48,7 +48,7 @@ test_that('mixed IG, nonconjugate and IW terms share the existing blocking machi
 
 test_that('zero tuning fixes only Metropolis-updated IID coefficients across chains', {
   d <- iid_prior_data()
-  form <- y ~ x + iid(group, ~ 1 + x, cov_model = 'independent', by = parent)
+  form <- y ~ x + iid(group, ~ 1 + x, cov_model = 'independent', by = parent, cov_params = "separate")
   for(collapse in c(FALSE, TRUE)){
     f <- stLMM(form, d,
       priors = list(iid_1 = list(sigma_sq = list('(Intercept)' = ig(3, 1), x = log_normal(-.2, .5)))),
@@ -126,7 +126,7 @@ test_that('new IID priors preserve paired prediction with structured effects and
         iid_2 = list(covariance = iw(4, diag(2))))
       if(family == 'estimated_size') pr$size <- gamma_dist(2, 1)
       args <- list(formula = y ~ x + offset(off) +
-        iid(group, ~ 1 + x, cov_model = 'independent', by = parent) +
+        iid(group, ~ 1 + x, cov_model = 'independent', by = parent, cov_params = "separate") +
         iid(parent, ~ 1 + x) + nngp(lon, lat, m = 5, cov_model = 'exp'), data = d,
         priors = pr, starting = list(nngp_1 = list(sigma_sq = fixed(.3), phi = fixed(2))),
         family = if(family == 'estimated_size') 'negative_binomial' else family,

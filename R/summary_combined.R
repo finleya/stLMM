@@ -127,7 +127,10 @@ combined_iid_plan <- function(object, coefficients, terms){
           stop("error: iid parent blocks overlap in the stored design")
         columns[rows, k] <- offsets[i] + (member[rows] - 1L) * length(b$coefficients) + j
         labels <- setNames(list(b$levels[member[rows]]), b$grouping_factor)
-        if(!is.null(b$by)) labels[[b$by]] <- rep(b$by_level, length(rows))
+        if(!is.null(b$level_pairs)){
+          labels[[b$grouping_factor]] <- b$level_pairs$child[member[rows]]
+          labels[[b$by]] <- b$level_pairs$parent[member[rows]]
+        } else if(!is.null(b$by)) labels[[b$by]] <- rep(b$by_level, length(rows))
         for(v in names(labels)){
           old <- groups[[paste0("group_", v)]][rows]
           if(any(!is.na(old) & old != labels[[v]]))

@@ -109,7 +109,7 @@ test_that("prediction and log likelihood use matched size draws", {
 test_that("estimated size works across IID and structured terms with saved draw selection", {
   d <- nb_size_data(); d$y[2] <- NA_real_
   forms <- list(y ~ x + iid(g), y ~ x + iid(g, ~ 1 + x),
-    y ~ x + iid(g, ~ 1 + x, cov_model = "independent", by = parent),
+    y ~ x + iid(g, ~ 1 + x, cov_model = "independent", by = parent, cov_params = "separate"),
     y ~ x + iid(g, ~ 1 + x) + ar1(time),
     y ~ x + iid(g) + nngp(lon, lat, m = 3),
     y ~ x + iid(g) + gp(lon, lat))
@@ -183,7 +183,7 @@ test_that("estimated size supports areal terms and the random effect warning is 
 
 test_that("new-group prediction uses the selected size draws after simulating group effects", {
   d <- nb_size_data()
-  f <- suppressWarnings(stLMM(y ~ x + iid(g, ~ 1 + x, by = parent), d, family = "nb",
+  f <- suppressWarnings(stLMM(y ~ x + iid(g, ~ 1 + x, by = parent, cov_params = "separate"), d, family = "nb",
     priors = list(size = gamma_dist(2, .5), iid_1 = list(covariance = iw(4, diag(2)))),
     n_samples = 40, verbose = FALSE))
   nd <- d[1:4, ]; nd$g <- "new"; nd$y <- NULL

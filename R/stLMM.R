@@ -1523,6 +1523,52 @@ stLMM <- function(formula, data = parent.frame(),
     scalar_control_names <- re_control_names[!iid_is_covariance]
     scalar_terms <- iid_design$terms[!iid_is_covariance]
     iid_covariance <- stats::setNames(vector("list", n_re), re_names)
+    # Keep the term prior for a future parent even when every fitted parent
+    # overrides it. Sampler blocks receive only their resolved covariance prior.
+    block_priors <- new_parent_priors <- vector("list", n_re)
+    for(i in seq_along(re_names)){
+        term <- iid_design$terms[[i]]
+        nm <- re_control_names[i]
+        where <- paste0("priors$", nm)
+        block <- normalize_param_block(priors[[nm]], where)
+        overrides <- block$by
+        block$by <- NULL
+        if(!length(block)) block <- NULL
+        if(!is.null(overrides)){
+            if(!identical(term$cov_params, "separate"))
+                stop("error: ", where, '$by requires cov_params = "separate"')
+            groups <- names(overrides)
+            if(!is.list(overrides) || is.null(groups) || anyNA(groups) || any(!nzchar(groups)) ||
+               anyDuplicated(groups) || any(!groups %in% term$by_levels))
+                stop("error: ", where, "$by must name distinct observed parent levels")
+        }
+        if(identical(term$cov_params, "separate") && !is.null(block)){
+            fallback <- if(iid_is_covariance[i]){
+                iid_covariance_prior(block, term$coefficient, where)
+            } else {
+                pr <- resolve_iid_scalar_control(block, term, where)$sigma_sq
+                validate_variance_prior(pr, where)
+                pr
+            }
+            new_parent_priors[[i]] <- fallback
+        }
+        if(!is.null(term[["by_level"]]) && term$by_level %in% names(overrides)){
+            entry <- normalize_param_block(overrides[[term$by_level]], paste0(where, "$by$", term$by_level))
+            if(is.null(entry)) stop("error: empty group override in ", where)
+            if(identical(term$cov_model, "independent")){
+                value <- normalize_iid_sigma_block(entry, where)
+                if(!inherits(value, "stLMM_prior")){
+                    if(!is.list(value) || is.null(names(value)) || anyDuplicated(names(value)) ||
+                       any(!names(value) %in% term$formula_coefficients))
+                        stop("error: unknown coefficient in ", where, "$by variance prior")
+                    entry <- if(term$coefficient %in% names(value))
+                        list(sigma_sq = value[[term$coefficient]]) else block
+                }
+            }
+            block <- entry
+        }
+        block_priors[i] <- list(block)
+    }
     if(length(scalar_re_names)){
         if("sigma_sq_re" %in% names(starting))
             stop("error: starting$sigma_sq_re is no longer supported; use starting = list(iid_1 = list(sigma_sq = value))")
@@ -1547,7 +1593,7 @@ stLMM <- function(formula, data = parent.frame(),
         for(i in seq_along(scalar_re_names)){
             nm <- scalar_control_names[i]
             sigma_sq_re_prior_list[[scalar_re_names[i]]] <- resolve_iid_scalar_control(
-                priors[[nm]], scalar_terms[[i]], paste0("priors$", nm))
+                block_priors[[match(scalar_re_names[i], re_names)]], scalar_terms[[i]], paste0("priors$", nm))
         }
         prior_where_re <- "priors"
 
@@ -1584,13 +1630,7 @@ stLMM <- function(formula, data = parent.frame(),
             nm <- re_control_names[i]
             k <- re_ncoef[i]
             coef_names <- iid_design$terms[[i]]$coefficient
-            block <- normalize_param_block(priors[[nm]], paste0("priors$", nm))
-            if(is.null(block) || !identical(names(block), "covariance") ||
-               !inherits(block$covariance, "stLMM_prior") || block$covariance$family != "iw")
-                stop("error: priors$", nm, " must contain covariance = iw(df, scale)")
-            pr <- block$covariance$parameters
-            pr <- iw(pr$df, validate_iid_covariance_matrix(pr$scale, k,
-                paste0("priors$", nm, "$covariance scale"), coef_names))$parameters
+            pr <- iid_covariance_prior(block_priors[[i]], coef_names, paste0("priors$", nm))$parameters
             start <- pr$scale / (pr$df + k + 1)
             if(!is.null(starting[[nm]])){
                 sb <- normalize_param_block(starting[[nm]], paste0("starting$", nm))
@@ -1822,8 +1862,34 @@ stLMM <- function(formula, data = parent.frame(),
             if(identical(iid_term$cov_model, "independent"))
                 re_term_description[[i]]$cov_model <- "independent"
             if(!is.null(iid_term$by_name)){
+                re_term_description[[i]]$cov_params <- iid_term$cov_params
+                re_term_description[[i]]$level_pairs <- iid_term$level_pairs
+                if(identical(iid_term$cov_params, "separate")){
+                    re_term_description[[i]]$new_parent_prior <- new_parent_priors[[i]]
+                    nm <- re_control_names[i]
+                    prior <- new_parent_priors[[i]]
+                    # Apply the term-wide tuning and starting values to an unseen
+                    # parent, independently of the priors chosen for fitted parents.
+                    prior_metropolis <- !is.null(prior) && !iid_is_covariance[i] && prior$family != "ig"
+                    if(!is.null(tuning[[nm]]) && (collapse_iid || prior_metropolis)){
+                        field <- if(iid_is_covariance[i]) "covariance" else "sigma_sq"
+                        step <- resolve_iid_scalar_control(tuning[[nm]], iid_term, paste0("tuning$", nm))
+                        step <- normalize_param_block(step, paste0("tuning$", nm))
+                        if(identical(as.numeric(step[[field]]), 0)){
+                            start <- resolve_iid_scalar_control(starting[[nm]], iid_term, paste0("starting$", nm))
+                            start <- normalize_param_block(start, paste0("starting$", nm))
+                            value <- start[[field]]
+                            if(is.null(value) && !iid_is_covariance[i]) value <- 1
+                            if(is.null(value) && !is.null(prior)){
+                                par <- prior$parameters
+                                value <- par$scale / (par$df + re_ncoef[i] + 1)
+                            }
+                            re_term_description[[i]]$new_parent_fixed <- value
+                        }
+                    }
+                }
                 re_term_description[[i]]$by <- iid_term$by_name
-                re_term_description[[i]]$by_level <- iid_term$by_level
+                re_term_description[[i]]$by_level <- iid_term[["by_level"]]
                 re_term_description[[i]]$by_levels <- iid_term$by_levels
             }
             if(iid_is_covariance[i]){

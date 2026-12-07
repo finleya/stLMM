@@ -80,27 +80,20 @@ Output names identify each coefficient, for example
 \code{iid_1[coefficient="x"]_sigma_sq}, while controls and combined-summary
 selection use the original formula term name \code{iid_1}.
 
-Use \code{iid(plot, by = stand)} for a separate child-effect variance in each
-stand, or \code{iid(plot, ~ 1 + x, by = stand)} for a separate child-coefficient
-covariance in each stand. Child labels are local to their parent: plot 1 in
-two stands identifies two different coefficient vectors. Within a stand,
-child effects are iid with zero mean and that stand's variance or covariance.
-An additional \code{iid(stand)} term supplies parent intercepts when desired.
-The scalar slope form \code{x:iid(plot, by = stand)} is also supported.
-Adding \code{cov_model = "independent"} to the coefficient-formula form gives
-a separate variance for every coefficient within every stand. The supplied
-coefficient-specific variance priors and starting values are reused across stands;
-each coefficient/stand variance has its own posterior draws. An output name
-such as \code{iid_1[coefficient="x"][stand="north"]_sigma_sq} identifies both.
+Use \code{iid(plot, by = stand)} to assign a distinct intercept to each
+observed stand--plot pair. With the default \code{cov_params = "shared"}, all
+plots inform one variance. For \code{iid(plot, ~ 1 + x, by = stand)}, each
+pair has its own intercept and slope, drawn from one common covariance matrix.
+Use \code{cov_params = "separate"} to estimate a variance or covariance
+matrix for each stand. The scalar slope form \code{x:iid(plot, by = stand)}
+also supports both modes. Add \code{iid(stand)} for stand-level intercepts.
 
-Controls use the original formula term name, for example
-\code{priors = list(iid_1 = list(covariance = iw(4, diag(2))))} for a single
-correlated \code{by} term. The supplied scalar variance or IW priors are
-applied independently to every parent block; no shared covariance
-hyperparameters are estimated. A supplied starting value or matrix is used
-for every parent. Only parent-child pairs represented by data rows enter
-these blocks, including rows with missing responses. Unused factor levels
-do not create additional parents or parent-child pairs for a \code{by} term.
+\code{cov_model = "independent"} gives each coefficient its own variance.
+\code{cov_params} determines whether that variance is shared across stands.
+Controls use the formula term name (e.g. \code{iid_1}). In separate mode a
+parent can override the term prior, e.g. \code{priors$iid_1$by$north$sigma_sq}.
+Parameter columns such as \code{iid_1[stand="north"]_sigma_sq} identify the
+parent in separate mode. Represented pairs include rows with missing responses.
 
 IID coefficients enter the predictor through \code{Z alpha}.
 The \code{collapse_iid} argument to \code{\link{stLMM}} selects separate or
@@ -113,9 +106,10 @@ draws for existing grouping levels. New levels error unless
 \code{allow_new_levels = TRUE}, which samples their coefficients from each
 posterior variance or covariance draw. Repeated rows in the same new group
 share one coefficient vector within each posterior draw.
-For \code{by} terms, this opt-in permits new children within represented
-parents and uses the corresponding parent's posterior covariance. New parent
-levels are not supported, even with \code{allow_new_levels = TRUE}.
+For \code{by} terms, new children in an existing parent use that parent's
+covariance. A new parent uses the shared posterior covariance or, in separate
+mode, a covariance drawn from the term-wide prior at each iteration.
+A globally fixed covariance applies to new parents as well.
 }
 
 \section{Covariate-scaled IID terms}{
@@ -126,7 +120,8 @@ specified by the IID term. The same multiplier applies to every coefficient in
 that formula. Scalar intercepts, external slopes, independent coefficients,
 and \code{by} terms support this argument. For example,
 \code{iid(plot, by = stand, scale_by = power_scale(x, 10))}
-has a separate baseline plot variance in each stand and one common exponent.
+has one baseline plot variance and one exponent across stands. Adding
+\code{cov_params = "separate"} gives each stand its own baseline variance.
 When estimating all baseline variances, variation in \code{x} within at least
 one informative block is needed to identify a private exponent.
 

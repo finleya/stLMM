@@ -141,15 +141,16 @@ the coefficient names, including case. These independent variances remain
 separate parameters even when their prior hyperparameters are identical.
 An explicit variance prior is required; no IW covariance is sampled for this form.
 
-For \code{iid(child, by = parent)} and
-\code{iid(child, ~ 1 + x, by = parent)}, specify the scalar variance or IW prior under
-the original formula term name, such as \code{iid_1}. Its hyperparameters
-are reused for independent priors on every parent's variance or covariance.
-Each parent has its own posterior covariance draws. This interface
-does not estimate hyperparameters shared across the parent distributions.
-For an independent coefficient-formula term with \code{by}, each coefficient's
-prior family and hyperparameters are reused independently for that coefficient
-in every parent.
+For \code{iid(child, by = parent)}, the term prior applies to one shared
+variance by default. With \code{cov_params = "separate"}, the term prior
+applies independently to each parent. Override a parent's prior under its
+observed label, for example
+\code{list(iid_1 = list(sigma_sq = ig(3, 1), by = list(north = list(sigma_sq = ig(4, 2))))}.
+For correlated coefficients use \code{covariance = iw(df, scale)} at either
+level. For independent coefficients a parent may override selected named
+variances. If only parent-specific priors are supplied, they must cover every
+fitted parameter. Prediction to an unseen parent with free parameters requires
+applicable term-wide priors.
 
 Other positive variance priors use the following parameterizations. The
 \code{log_normal(meanlog, sdlog)} prior is the usual log-normal density with

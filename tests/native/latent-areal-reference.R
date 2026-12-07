@@ -20,7 +20,7 @@ for(id in names(cases)) for(p0 in c(FALSE,TRUE)) {
   ctrl <- list(sigma_sq=fixed(.4),rho=fixed(.6))
   if(time) ctrl[[if(exponential) 'lambda' else 'phi']] <- fixed(.3)
   form <- as.formula(paste('y ~',if(p0) '0' else 'x',
-     '+ iid(group,~1+x,by=parent) +',cases[[id]],
+     '+ iid(group,~1+x,by=parent,cov_params="separate") +',cases[[id]],
      '+ offset(offset_value) + resid(model="fixed",variance=v)'))
   fit <- suppressWarnings(stLMM(form,d,starting=setNames(list(ctrl),paste0(nm,'_1')),
     priors=list(iid_1=list(covariance=iw(4,diag(2)))),n_samples=1,verbose=FALSE))

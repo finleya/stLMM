@@ -10,8 +10,8 @@ for(j in 1:4) d[[paste0('z',j)]] <- rnorm(nrow(d))
 blocking <- c('joint','by_term','residual_process','variance_theta','process_variance','scalar')
 results <- list()
 for(kind in c('scalar','independent','by','covariance','covariance_by','mixed','dimension6')) for(structure in c(FALSE,TRUE)) {
-  form <- switch(kind,scalar='iid(g)',independent='iid(g,~1+x,cov_model="independent")',by='iid(child,by=parent)',
-    covariance='iid(g,~1+x)',covariance_by='iid(child,~1+x,by=parent)',
+  form <- switch(kind,scalar='iid(g)',independent='iid(g,~1+x,cov_model="independent")',by='iid(child,by=parent,cov_params="separate")',
+    covariance='iid(g,~1+x)',covariance_by='iid(child,~1+x,by=parent,cov_params="separate")',
     mixed='iid(g,~1+x)+iid(parent)',dimension6='iid(g,~1+x+z1+z2+z3+z4)')
   pr <- if(kind=='independent') list(iid_1=list(sigma_sq=list('(Intercept)'=ig(3,1),x=ig(3,1)))) else
     list(iid_1=list(sigma_sq=ig(3,1)))

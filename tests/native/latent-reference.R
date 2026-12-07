@@ -20,7 +20,7 @@ forms <- c(scalar = 'iid(group)', independent = 'iid(group, ~ 1 + x, cov_model="
   legacy = 'iid(group) + x:iid(group)', covariance = 'iid(group, ~ 1 + x)',
   crossed = 'iid(group, ~ 1 + x) + iid(crossed)',
   nested = 'iid(parent) + iid(nested, ~ 1 + x)',
-  by = 'iid(child, ~ 1 + x, by=parent)', by_scalar = 'iid(child, by=parent)',
+  by = 'iid(child, ~ 1 + x, by=parent,cov_params="separate")', by_scalar = 'iid(child, by=parent,cov_params="separate")',
   collinear = 'iid(group, ~ 1 + x + xx + z)',
   scalar_covariance = 'iid(group, ~ 0 + x)')
 get_priors <- function(kind) switch(kind,

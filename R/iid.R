@@ -38,6 +38,16 @@ iid_covariance_sample_names <- function(term){
   paste0(term$name, "_cov[", coefficients[ij[, 1]], ",", coefficients[ij[, 2]], "]")
 }
 
+iid_covariance_prior <- function(block, coefficients, where){
+  if(!identical(names(block), "covariance") ||
+     !inherits(block$covariance, "stLMM_prior") || block$covariance$family != "iw")
+    stop("error: ", where, " must contain covariance = iw(df, scale)")
+  par <- block$covariance$parameters
+  scale <- validate_iid_covariance_matrix(par$scale, length(coefficients),
+                                          paste0(where, "$covariance scale"), coefficients)
+  iw(par$df, scale)
+}
+
 parse_iid_call <- function(lbl){
 
   colon_parts <- split_top_level_colon(lbl)
@@ -97,12 +107,12 @@ parse_iid_coefficients <- function(iid_part, lbl){
   args <- as.list(str2lang(iid_part))[-1L]
   nms <- names(args)
   if(is.null(nms)) nms <- rep("", length(args))
-  allowed <- c("group", "coefficients", "cov_model", "by", "scale_by")
+  allowed <- c("group", "coefficients", "cov_model", "by", "scale_by", "cov_params")
   if(length(args) > length(allowed))
-    stop("error: iid() accepts group, coefficients, cov_model, by, and scale_by")
+    stop("error: iid() accepts group, coefficients, cov_model, by, scale_by, and cov_params")
   named <- nms[nzchar(nms)]
   if(anyDuplicated(named) || any(!named %in% allowed))
-    stop("error: iid() accepts group, coefficients, cov_model, by, and scale_by without duplicate arguments")
+    stop("error: iid() accepts group, coefficients, cov_model, by, scale_by, and cov_params without duplicate arguments")
   positional <- which(!nzchar(nms))
   nms[positional] <- setdiff(allowed, named)[seq_along(positional)]
   names(args) <- nms
@@ -115,12 +125,20 @@ parse_iid_coefficients <- function(iid_part, lbl){
       stop("error: iid() by must be a simple variable name")
     by_name <- validate_iid_variable_name(as.character(args$by), "iid() by variable")
   }
+  cov_params <- NULL
+  if(!is.null(by_name)){
+    cov_params <- args$cov_params %||% "shared"
+    if(!identical(cov_params, "shared") && !identical(cov_params, "separate"))
+      stop('error: iid() cov_params must be "shared" or "separate"')
+  } else if("cov_params" %in% names(args)){
+    stop("error: iid() cov_params requires by")
+  }
   f <- args$coefficients
   if(is.null(f) && (!is.null(by_name) || "scale_by" %in% names(args))){
     if(!is.null(args$cov_model))
       stop("error: iid() cov_model requires a coefficient formula")
     return(list(label = lbl, group_name = group, coef_name = NULL,
-                coefficient = "(Intercept)", by_name = by_name, scale_expr = args$scale_by))
+                coefficient = "(Intercept)", by_name = by_name, cov_params = cov_params, scale_expr = args$scale_by))
   }
   if(!is.call(f) || !identical(f[[1L]], as.name("~")) || length(f) != 2L)
     stop("error: iid() coefficients must be a one-sided formula, e.g. ~ 1 + x")
@@ -143,6 +161,7 @@ parse_iid_coefficients <- function(iid_part, lbl){
     stop('error: iid() cov_model must be "unstructured" or "independent"')
   out <- list(label = lbl, group_name = group, coef_name = vars,
               coefficient = coefficients, cov_model = cov_model)
+  out$cov_params <- cov_params
   out$scale_expr <- args$scale_by
   if(!is.null(by_name)) out$by_name <- by_name
   out
@@ -192,6 +211,12 @@ build_iid_components <- function(formula, data){
     terms = specs,
     reduced_formula = reduced_formula
   )
+}
+
+# Quoted labels keep separators, quotes and backslashes inside either label distinct.
+iid_pair_labels <- function(parent, child){
+  paste(encodeString(as.character(parent), quote = '"'),
+        encodeString(as.character(child), quote = '"'), sep = "/")
 }
 
 build_iid_design <- function(iid_info, data, n_obs){
@@ -252,9 +277,8 @@ build_iid_design <- function(iid_info, data, n_obs){
   }
   terms <- scalar_terms
 
-  # Each observed parent is an existing sampler block. Its children occupy
-  # contiguous columns; inactive observations never enter that block's Z.
-  # Keeping parent and child labels separate avoids ambiguous pasted keys.
+  # A shared block indexes observed parent-child pairs. Separate covariance
+  # parameters use the existing sampler block for each represented parent.
   blocks <- list()
   for(term in terms){
     if(is.null(term$by_name)){
@@ -267,11 +291,15 @@ build_iid_design <- function(iid_info, data, n_obs){
     parent <- droplevels(factor(parent))
     parent_levels <- levels(parent)
     if(!length(parent_levels)) stop("error: iid() by variable has no observed levels")
+    term$by_levels <- parent_levels
+    if(identical(term$cov_params, "shared")){
+      blocks[[length(blocks) + 1L]] <- term
+      next
+    }
     for(level in parent_levels){
       block <- term
       block$formula_name <- term$formula_name %||% term$name
       block$by_level <- level
-      block$by_levels <- parent_levels
       block$rows <- which(parent == level)
       block$name <- paste0(term$name, "[", term$by_name, "=", encodeString(level, quote = '"'), "]")
       blocks[[length(blocks) + 1L]] <- block
@@ -287,6 +315,13 @@ build_iid_design <- function(iid_info, data, n_obs){
     rows <- terms[[i]]$rows
     if(is.null(rows)) rows <- seq_len(n_obs)
     group <- iid_mf[[g]][rows]
+    if(identical(terms[[i]]$cov_params, "shared")){
+      parent <- iid_mf[[terms[[i]]$by_name]][rows]
+      idx <- order(factor(parent, levels = terms[[i]]$by_levels), group)
+      pairs <- unique(data.frame(parent = as.character(parent[idx]), child = as.character(group[idx])))
+      terms[[i]]$level_pairs <- pairs
+      group <- factor(iid_pair_labels(parent, group), levels = iid_pair_labels(pairs$parent, pairs$child))
+    }
     if(!is.null(terms[[i]]$by_name) && is.factor(group)) group <- droplevels(group)
     if(is.factor(group)){
       levels_i <- levels(group)

@@ -93,7 +93,7 @@ test_that("independent coefficient formulas share the scalar sampler and predict
 test_that("shared controls mean separate variances with repeated hyperparameters", {
   d <- independent_iid_data()
   for(by in c(FALSE, TRUE)){
-    form <- if(by) y ~ x + iid(group, ~ 1 + x, cov_model = "independent", by = parent) else
+    form <- if(by) y ~ x + iid(group, ~ 1 + x, cov_model = "independent", by = parent, cov_params = "separate") else
       y ~ x + iid(group, ~ 1 + x, cov_model = "independent")
     make <- function(pr, start){
       set.seed(85106)
