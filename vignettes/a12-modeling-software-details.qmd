@@ -19,7 +19,7 @@ The package vignettes focus on runnable examples. The technical reference provid
 
 [Download the PDF technical reference](../stLMM-modeling-and-software-details.pdf).
 
-The reference covers independent and correlated IID coefficients, parent-specific covariance distributions, combined coefficient diagnostics, and fixed or estimated negative-binomial size, including its prior, adaptive update, and use in prediction.
+The reference covers independent and correlated IID coefficients, shared and group-specific covariance parameters for IID, AR(1), GP and NNGP terms, combined coefficient diagnostics, and fixed or estimated negative-binomial size, including its prior, adaptive update, and use in prediction.
 
 It also explains the rationale and computational trade-offs for separate and experimental jointly collapsed IID sampling, the `collapse_iid` control, and the joint sparse algebra and covariance updates.
 

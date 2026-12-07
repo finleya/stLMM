@@ -167,9 +167,10 @@ For other data-dependent transformations, compute the transformed covariates
 explicitly and apply the same transformation to fitting and prediction data.
 If the fitted formula contains \code{offset()}, the same offset expression is
 evaluated in \code{newdata} and added to the prediction linear predictor.
-For \code{gp(x, y, by = stand)} and its space-time forms, supply the stand
+For \code{gp(x, y, by = stand)}, \code{nngp(x, y, by = stand)} and their
+space-time forms, supply the stand
 column with the coordinates in \code{newdata}. New sites in a fitted stand
-condition on that stand's recovered field. With \code{joint = TRUE}, new
+condition on that stand's recovered field without requiring \code{allow_new_levels}. With \code{joint = TRUE}, new
 sites in the same stand are simulated together. With \code{joint = FALSE},
 distinct new sites are drawn from their individual conditional marginals.
 Repeated rows for the same site and stand reuse one draw.

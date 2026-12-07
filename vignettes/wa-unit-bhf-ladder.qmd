@@ -328,7 +328,7 @@ select_summary_parameters <- function(x, parameters) {
 #| include: false
 #| purl: false
 fit_cache_tag <- paste(
-  "tcc-ar1-mcmc",
+  "tcc-ar1-elapsed-mcmc",
   paste(n_samples, burnin, chains, sep = "-"),
   sep = "-"
 )

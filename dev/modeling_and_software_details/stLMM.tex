@@ -505,7 +505,7 @@ where $d_{ij}$ is Euclidean distance and $\phi>0$ is a decay parameter. For the 
     K_\nu(\phi d_{ij}),
     \qquad d_{ij}>0,
 \end{equation}
-with $C(s_i,s_i)=\sigma^2$. Here $\phi>0$ is a decay parameter, $\nu>0$ is the smoothness parameter, and $K_\nu(\cdot)$ is the modified Bessel function of the second kind.
+with $C(s_i,s_i)=\sigma^2$. Here $\phi>0$ is a decay parameter, $\nu>0$ is the smoothness parameter, and $K_\nu(\cdot)$ is the modified Bessel function of the second kind. During threaded NNGP prediction, each worker has its own Bessel workspace sized for the largest smoothness value across the retained draws for the field being predicted.
 
 There are several separable covariance options and one nonseparable option from the Gneiting family \citep{Gneiting2002}. These space-time models assume the final supplied coordinate is time. Reordering coordinates changes the model, not only the neighbor search.
 

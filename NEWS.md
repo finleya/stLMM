@@ -1,42 +1,36 @@
-# Development version
+# stLMM 0.1.0
 
-- `nngp(x, y, by = stand)` fits one field per stand with shared covariance
-  parameters by default. With `cov_params = "separate"`, each stand has its own
-  variance and kernel parameters, with optional stand-specific priors. A new
-  stand uses the term-wide priors and globally fixed values in separate mode.
-  Ordering, neighbors and prediction stay within each stand,
-  including for space-time kernels. Use `allow_new_levels = TRUE` to draw a
-  field for an unseen stand. Refit earlier models that supplied `by` to
-  `nngp()`, as those fits used pooled coordinates.
-- Threaded Matérn NNGP prediction now reserves Bessel workspace per worker
+## Upgrading from 0.0.9
+
+- Grouped IID terms such as `iid(plot, by = stand)` now share one child
+  variance or covariance matrix across stands by default. To reproduce a
+  previous fit with one variance or covariance matrix per stand, specify
+  `cov_params = "separate"`.
+- `ar1(time)` now uses elapsed integer lags. If 2010 and 2013 are adjacent
+  fitted years, their correlation changes from `phi` to `phi^3`. Supply
+  consecutive integer visit numbers to retain the visit-order model.
+  Refit older standalone AR(1) models before Gaussian recovery or prediction
+  with `newdata`. Previously recovered objects can still predict their fitted rows.
+- In 0.0.9, supplying `by` to `gp()` or `nngp()` pooled coordinates across
+  groups. Refit with `by` to obtain independent fields by group. Omit `by`
+  to retain a single pooled field.
+
+## Fitting and prediction
+
+- `by` identifies independent groups in `iid()`, `ar1()`, `gp()` and
+  `nngp()`. Covariance parameters are shared by default. With
+  `cov_params = "separate"`, each group has its own parameters. Priors
+  can be supplied for the whole term and overridden by group.
+- AR(1) predictions draw a joint path at new integer times, including
+  bridges between observations and forecasts beyond the fitted range.
+  Grouped GP and NNGP terms support all spatial and space-time kernels.
+  Prediction at a new site uses only the fitted field in its own group.
+- `allow_new_levels = TRUE` permits prediction for an unseen group.
+  Shared mode uses the posterior covariance parameters. Separate mode
+  uses the term-wide priors for free parameters and retains globally fixed
+  values. Each new group uses one covariance parameter set per posterior draw.
+- Threaded Matérn NNGP prediction allocates Bessel workspace per worker
   for the full range of retained smoothness draws.
-
-- `gp(x, y, by = stand)` fits a separate field in each stand with shared
-  covariance parameters. Grouping supports every GP kernel, including space–time
-  kernels. New sites condition on their own stand. `allow_new_levels = TRUE`
-  enables prediction for an unseen stand. With `cov_params = "separate"`, each
-  stand has its own variance and full set of kernel parameters. Priors can
-  be overridden by stand. A new stand draws its parameters once per posterior
-  iteration from the term-wide priors, retaining globally fixed values.
-
-- `ar1(year, by = tree)` fits tree-specific trajectories with a shared stationary
-  variance and lag-one correlation. Prediction draws within-tree bridges and
-  forecasts on each tree’s time grid. `allow_new_levels = TRUE` permits joint
-  prediction for a new tree. Use `cov_params = "separate"` for tree-specific
-  variances and correlations, with optional named prior overrides. A new
-  tree then draws its covariance parameters from the term-wide priors.
-
-- Grouped IID terms now share covariance parameters across groups by default.
-  Use `cov_params = "separate"` to reproduce earlier fits with group-specific
-  variances or covariance matrices. Separate parameters support named group
-  prior overrides. With `allow_new_levels = TRUE`, prediction to a new group
-  uses the shared posterior covariance or the applicable term-wide prior.
-
-- Standalone AR(1) terms use differences between whole-number time indices
-  in fitting and prediction. For a process indexed by visits, supply visit
-  numbers. Refit previous ordered-support AR(1) models for this convention.
-  Predictions at new times now draw joint paths, including bridges across
-  gaps and multi-step forecasts.
 
 # stLMM 0.0.9
 

@@ -212,6 +212,11 @@ level, and \code{by_level} identifies that parent. Sample columns include
 the parent label in separate mode, e.g. \code{iid_2[stand="north"]_cov[x,(Intercept)]}.
 Input controls use the original formula term name.
 
+For grouped AR1, GP and NNGP terms, the entry for the formula term in
+\code{term_description$process_terms} records the grouping variable,
+represented group levels and \code{cov_params}. In separate mode the sample
+column names identify the group, for example \code{nngp_1[stand="north"]_phi}.
+
 \code{timing$backend} contains \code{proc.time()} CPU and elapsed wall-time
 differences around the entire compiled call. \code{timing$phases} is a named
 numeric vector of monotonic elapsed seconds for compiled \code{initialization},

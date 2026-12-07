@@ -145,12 +145,19 @@ For \code{iid(child, by = parent)}, the term prior applies to one shared
 variance by default. With \code{cov_params = "separate"}, the term prior
 applies independently to each parent. Override a parent's prior under its
 observed label, for example
-\code{list(iid_1 = list(sigma_sq = ig(3, 1), by = list(north = list(sigma_sq = ig(4, 2))))}.
+\code{list(iid_1 = list(sigma_sq = ig(3, 1), by = list(north = list(sigma_sq = ig(4, 2)))))}.
 For correlated coefficients use \code{covariance = iw(df, scale)} at either
 level. For independent coefficients a parent may override selected named
 variances. If only parent-specific priors are supplied, they must cover every
 fitted parameter. Prediction to an unseen parent with free parameters requires
 applicable term-wide priors.
+
+Grouped \code{ar1()}, \code{gp()} and \code{nngp()} terms use the same
+term-wide and named group prior convention. For example, with separate
+NNGP parameters, \code{priors$nngp_1$by$north$phi} overrides the decay
+prior for the observed group named \code{"north"}. Prediction for an unseen
+group uses the term-wide priors for its free parameters and retains globally
+fixed values.
 
 Other positive variance priors use the following parameterizations. The
 \code{log_normal(meanlog, sdlog)} prior is the usual log-normal density with

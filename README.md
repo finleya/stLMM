@@ -12,7 +12,7 @@ The package was motivated by forest inventory and small-area estimation (SAE) pr
 
 The central design idea in `stLMM` is to use a common model specification for a collection of latent process terms that can be expressed through structured covariance or sparse precision matrices. With the exception of dense `gp()` terms, the structured terms are built around sparse precisions. This includes NNGP, AR(1), CAR, CAR-time, DAGAR, and DAGAR-time terms.
 
-During fitting, structured latent process terms are integrated out. This collapsed specification reduces the dimension of the Markov chain Monte Carlo (MCMC) sampler: instead of updating thousands, millions, or more latent process values as model parameters, the sampler targets the lower-dimensional fixed effects, iid random effects, residual variance parameters, and covariance or precision parameters. Latent process values are recovered after fitting when they are needed for fitted values, prediction, diagnostics, or aggregation.
+During fitting, structured latent process terms are integrated out. This collapsed specification reduces the dimension of the Markov chain Monte Carlo (MCMC) sampler: instead of updating thousands, millions, or more latent process values as model parameters, the sampler targets the lower-dimensional fixed effects, iid random effects, residual variance parameters, and covariance or precision parameters. For Gaussian models, `recover()` draws the latent process values after fitting. For augmented likelihoods, the sampler draws them within the chain and `recover()` selects retained draws for post-fitting work.
 
 This gives the package a unified inferential engine across model terms and supports. A point-referenced NNGP, an areal CAR model, a DAGAR model, an AR(1) temporal effect, and a separable areal space-time effect all enter the sampler through common sparse linear algebra operations. Much of the implementation is therefore organized around sparse precision assembly and CHOLMOD sparse factorization.
 
@@ -49,7 +49,7 @@ See [NEWS.md](NEWS.md) for release notes.
 Current formula terms include:
 
 - `iid(group)` for iid grouped random effects;
-- `ar1(time)` for ordered temporal latent effects;
+- `ar1(time)` for stationary temporal effects indexed by elapsed integer time;
 - `gp(...)` for small dense Gaussian process terms;
 - `nngp(...)` for point-referenced spatial or space-time NNGP terms;
 - `car(area, graph = g)` for areal CAR terms;
@@ -57,6 +57,8 @@ Current formula terms include:
 - `dagar(area, graph = g)` for ordered DAGAR areal terms;
 - `dagar_time(area, time, graph = g)` for separable DAGAR-time terms;
 - `resid(...)` for Gaussian residual variance models, including the default homoskedastic variance, fixed row-specific variances, group-specific variances, and scaled direct-estimate variance models.
+
+The `by` argument in `iid()`, `ar1()`, `gp()` and `nngp()` defines independent groups conditional on the covariance parameters. Groups share covariance parameters by default. Use `cov_params = "separate"` to estimate a set for each group.
 
 Terms can also be multiplied by covariates using formula interactions, for example `x:nngp(...)`, `x:car(...)`, or `x:car_time(...)`, to define structured varying coefficients.
 
@@ -84,7 +86,7 @@ To build and install it from a local clone with vignettes, run:
 git clone git@github.com:finleya/stLMM.git
 cd stLMM
 R CMD build .
-R CMD INSTALL stLMM_0.0.8.tar.gz
+R CMD INSTALL stLMM_0.1.0.tar.gz
 ```
 
 The vignette build requires Quarto. After installation, start with the installed package vignettes:

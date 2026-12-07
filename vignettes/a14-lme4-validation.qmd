@@ -72,8 +72,9 @@ Three choices describe a grouped model [@BatesMaechlerBolkerWalker2015lme4]:
 
 Groups remain independent of one another in a correlated `iid()` term;
 correlation refers to its intercept and slope departures within each group.
-Nesting describes membership, while `by` allows a separate child-effect
-variance or covariance for each parent.
+In a nested term, `by` identifies the parent–child pairs. Parents share the
+child-effect covariance by default. With `cov_params = "separate"` each
+parent has its own child-effect covariance.
 
 Every row below includes the same fixed part, `y ~ x`. Here `x` is numeric.
 The entries show the random-effect terms to add.
