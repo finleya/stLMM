@@ -90,7 +90,7 @@ parse_process_call <- function(lbl, formula_env = NULL){
   if(!is.null(formula_env)){
     for(key in setdiff(keys[nzchar(keys)], "scale_by")){
       arg <- pieces[[key]]
-      if(fun %in% c("ar1", "gp") && key == "by"){
+      if(fun %in% c("ar1", "gp", "nngp") && key == "by"){
         if(!is.symbol(arg)) stop("error: ", fun, "() by must be a grouping column name")
         params$by <- as.character(arg)
         next
@@ -276,12 +276,36 @@ resolve_nngp_spec <- function(spec,
   )
 }
 
+point_process_support <- function(spec, data, coord_names, warn){
+  coords <- extract_process_coords(data, coord_names)
+  by <- spec$params$by
+  keys <- coords
+  group <- NULL
+  if(!is.null(by)){
+    group <- factor(process_group_column(data, by, toupper(spec$fun)))
+    keys <- cbind(as.integer(group), coords)
+  }
+  key <- coordinate_row_keys(keys)
+  first <- which(!duplicated(key))
+  # Dense GP uses group order directly. NNGP keeps original site order
+  # here and records its within-group graph permutation separately.
+  if(!is.null(by) && spec$fun == "gp")
+    first <- first[order(group[first])]
+  if(warn && length(first) < nrow(coords))
+    warning(sprintf(
+      "duplicated coordinates detected in %s(%s)%s; fitting latent process on %d unique locations (from %d observations)",
+      spec$fun, paste(coord_names, collapse = ","), if(is.null(by)) "" else paste0(" within ", by),
+      length(first), nrow(coords)), call. = FALSE)
+  list(coords = coords[first, , drop = FALSE], group = group[first], map = match(key, key[first]))
+}
+
 build_nngp_components <- function(spec,
                                   data,
                                   n_omp_threads = 1,
                                   nngp_search = "fast",
                                   warn = TRUE,
-                                  registry = build_cor_model_registry()){
+                                  registry = build_cor_model_registry(),
+                                  graph = NULL){
 
   resolved <- resolve_nngp_spec(
     spec = spec,
@@ -291,55 +315,24 @@ build_nngp_components <- function(spec,
   graph_params <- resolved$graph_params
   operator_params <- resolved$operator_params
 
-  coords <- extract_process_coords(data, resolved$coords)
-
-  coords_unique <- unique_coordinate_rows(coords)
-
-  n_obs <- nrow(coords)
-  n_node <- nrow(coords_unique)
-
-  if(warn && n_node < n_obs){
-    warning(
-      sprintf(
-        "duplicated coordinates detected in nngp(%s); fitting latent process on %d unique locations (from %d observations)",
-        paste(resolved$coords, collapse = ","),
-        n_node,
-        n_obs
-      ),
-      call. = FALSE
-    )
+  by <- spec$params$by
+  mode <- spec$params$cov_params
+  if(!is.null(mode) && is.null(by)) stop("error: nngp() cov_params requires by")
+  if(!is.null(mode) && !identical(mode, "shared"))
+    stop('error: nngp() supports cov_params = "shared"')
+  sites <- point_process_support(spec, data, resolved$coords, warn)
+  if(is.null(graph)){
+    graph <- make_nngp_graph(
+      coords = sites$coords, m = graph_params$m, ordering = graph_params$ordering,
+      st_scale = graph_params$st_scale,
+      space_time = identical(as.integer(registry[[operator_params$cov_model]]$distance_mode), 2L),
+      n_omp_threads = n_omp_threads, nngp_search = nngp_search, group = sites$group)
+    if(!is.null(by)){
+      graph$by <- by
+      graph$by_levels <- levels(sites$group)
+    }
   }
-
-  map <- as.integer(match_unique_rows(coords, coords_unique))
-
-  if(anyNA(map))
-    stop("error: spatial node mapping produced NA values")
-
-  if(is.numeric(graph_params$ordering) && length(graph_params$ordering) != n_node)
-    stop("error: nngp(): custom ordering vector must have length q = ", n_node, " unique spatial nodes")
-
-  space_time <- identical(as.integer(registry[[operator_params$cov_model]]$distance_mode), 2L)
-
-  graph <- make_nngp_graph(
-    coords = coords_unique,
-    m = graph_params$m,
-    ordering = graph_params$ordering,
-    st_scale = graph_params$st_scale,
-    space_time = space_time,
-    n_omp_threads = n_omp_threads,
-    nngp_search = nngp_search
-  )
-
-  ## map is in original unique-coordinate order; remap into graph
-  ## (reordered) node order
-  map <- as.integer(graph$ord_inv[map])
-
-  if(anyNA(map))
-    stop("internal error: reordered spatial node mapping produced NA values")
-
-  # sanity check: node mapping matches graph
-  if(max(map) > graph$n)
-    stop("internal error: map and graph node count mismatch")
+  map <- graph$ord_inv[sites$map]
 
   list(
     graph = graph,
@@ -402,8 +395,6 @@ build_gp_components <- function(spec,
   graph_params <- resolved$graph_params
   operator_params <- resolved$operator_params
 
-  coords <- extract_process_coords(data, resolved$coords)
-
   by <- spec$params$by
   if(!is.null(spec$params$cov_params)){
     if(is.null(by)) stop("error: gp() cov_params requires by")
@@ -411,34 +402,13 @@ build_gp_components <- function(spec,
       stop('error: gp() cov_params must be "shared" or "separate"')
   }
 
-  # Preserve first occurrence within each group, as for ordinary GP support.
-  keys <- coords
+  sites <- point_process_support(spec, data, resolved$coords, warn)
+  graph <- make_gp_graph(sites$coords)
+  map <- sites$map
   if(!is.null(by)){
-    group <- factor(process_group_column(data, by, "GP"))
-    keys <- cbind(as.integer(group), coords)
-  }
-  support <- unique_coordinate_rows(keys)
-  if(!is.null(by))
-    support <- support[order(support[, 1L]), , drop = FALSE]
-  map <- match_unique_rows(keys, support)
-  coords_unique <- if(is.null(by)) support else support[, -1L, drop = FALSE]
-  n_obs <- nrow(coords)
-  n_node <- nrow(coords_unique)
-  if(warn && n_node < n_obs){
-    warning(sprintf(
-      "duplicated coordinates detected in gp(%s)%s; fitting latent process on %d unique locations (from %d observations)",
-      paste(resolved$coords, collapse = ","),
-      if(is.null(by)) "" else paste0(" within ", by), n_node, n_obs), call. = FALSE)
-  }
-
-  if(anyNA(map))
-    stop("error: spatial node mapping produced NA values")
-
-  graph <- make_gp_graph(coords_unique)
-  if(!is.null(by)){
-    graph$group_index <- as.integer(support[, 1L])
+    graph$group_index <- as.integer(sites$group)
     graph$by <- by
-    graph$by_levels <- levels(group)
+    graph$by_levels <- levels(sites$group)
   }
 
   list(
@@ -959,6 +929,10 @@ build_process_components <- function(formula,
     spec <- specs[[i]]
     gid <- key_to_id[[keys[i]]]
 
+    graph_index <- match(gid, graph_ids)
+    retained <- graphs[[graph_index]]
+    legacy_random <- spec$fun == "nngp" && is.null(retained$by) && identical(retained$ordering, "random")
+
     comp <- switch(
       spec$fun,
       nngp = build_nngp_components(
@@ -967,7 +941,8 @@ build_process_components <- function(formula,
         n_omp_threads = n_omp_threads,
         nngp_search = nngp_search,
         warn = FALSE,
-        registry = registry
+        registry = registry,
+        graph = if(!legacy_random) retained
       ),
       gp = build_gp_components(spec, data, warn = FALSE, registry = registry),
       ar1 = build_ar1_components(spec, data, warn = FALSE),
@@ -978,8 +953,7 @@ build_process_components <- function(formula,
       stop("error: process builder not implemented for ", spec$fun)
     )
 
-    graph_index <- match(gid, graph_ids)
-    if(spec$fun == "nngp"){
+    if(legacy_random){
       ## Random NNGP graph construction is intentionally stochastic. Graphs are
       ## built once for backend reuse above; if this term build drew a different
       ## random order, rebase the observation map onto the retained graph.

@@ -731,52 +731,12 @@ predict.stLMM_recovery <- function(object,
       } else if(term$term_type == "nngp"){
         if(predict_timing)
           t0 <- proc.time()[["elapsed"]]
-        if(identical(joint_method, "full")){
-          message(
-            "joint = TRUE for NNGP prediction builds a dense covariance over unique new prediction nodes; ",
-            "memory use can be large, and joint = FALSE is recommended for large prediction sets."
-          )
-          new_w <- simulate_nngp_prediction_nodes_joint(
-            object = object,
-            term = term,
-            graph = object$backend$graphs[[term$graph_index]],
-            w_samples_ordered = w_samples_ordered,
-            recover_row = recover_row,
-            draw_index = draw_index,
-            new_coords = process_maps[[i]]$new_coords,
-            neighbor_index = process_maps[[i]]$neighbor_index,
-            n_omp_threads = n_omp_threads
-          )
-        } else if(identical(joint_method, "vecchia")){
-          stlmm_progress(verbose, "predict: simulating ", term_name, " Vecchia joint NNGP new nodes")
-          new_w_ordered <- simulate_nngp_prediction_nodes_vecchia(
-            object = object,
-            term = term,
-            graph = object$backend$graphs[[term$graph_index]],
-            w_samples_ordered = w_samples_ordered,
-            recover_row = recover_row,
-            draw_index = draw_index,
-            coords_all = process_maps[[i]]$vecchia_coords_all,
-            neighbor_index = process_maps[[i]]$vecchia_neighbor_index,
-            neighbor_count = process_maps[[i]]$vecchia_neighbor_count,
-            n_omp_threads = n_omp_threads
-          )
-          new_w <- matrix(0.0, nrow = nrow(new_w_ordered), ncol = ncol(new_w_ordered))
-          new_w[, process_maps[[i]]$vecchia_ord] <- new_w_ordered
-        } else {
-          stlmm_progress(verbose, "predict: simulating ", term_name, " independent NNGP new nodes")
-          new_w <- simulate_nngp_prediction_nodes(
-            object = object,
-            term = term,
-            graph = object$backend$graphs[[term$graph_index]],
-            w_samples_ordered = w_samples_ordered,
-            recover_row = recover_row,
-            draw_index = draw_index,
-            new_coords = process_maps[[i]]$new_coords,
-            neighbor_index = process_maps[[i]]$neighbor_index,
-            n_omp_threads = n_omp_threads
-          )
-        }
+        if(identical(joint_method, "full"))
+          message("joint = TRUE for NNGP prediction builds a dense covariance over unique new prediction nodes; ",
+                  "memory use can be large, and joint = FALSE is recommended for large prediction sets.")
+        new_w <- draw_nngp_prediction_blocks(
+          object, term, object$backend$graphs[[term$graph_index]], process_maps[[i]],
+          recover_row, draw_index, w_samples_ordered, joint_method, n_omp_threads)
         if(predict_timing)
           message("predict timing: ", term_name, " NNGP new-node simulation = ",
                   round(proc.time()[["elapsed"]] - t0, 3), " sec")
@@ -1067,10 +1027,12 @@ build_existing_support_prediction_backend <- function(object,
       support <- graph$coords_ord
       new_group <- NULL
       if(!is.null(graph$by)){
-        parent <- as.character(process_group_column(dat, graph$by, "GP"))
+        type <- toupper(term$term_type)
+        parent <- as.character(process_group_column(dat, graph$by, type))
         unseen <- setdiff(unique(parent), graph$by_levels)
+        if(type == "NNGP") unseen <- sort(unseen)
         if(length(unseen) && !allow_new_levels)
-          stop("error: new GP group ", unseen[1L], " for ", graph$by, "; set allow_new_levels = TRUE")
+          stop("error: new ", type, " group ", unseen[1L], " for ", graph$by, "; set allow_new_levels = TRUE")
         group_levels <- c(graph$by_levels, unseen)
         coords0 <- cbind(match(parent, group_levels), coords0)
         support <- cbind(graph$group_index, support)
@@ -1089,49 +1051,12 @@ build_existing_support_prediction_backend <- function(object,
         new_coords <- new_coords[, -1L, drop = FALSE]
       }
 
-      neighbor_index <- NULL
-      st_scale_i <- NULL
+      blocks <- NULL
       if(term$term_type == "nngp" && nrow(new_coords) > 0L){
-        st_scale_i <- resolve_prediction_st_scale(
-          st_scale = st_scale,
-          term_name = term$name,
-          graph = graph,
-          cov_model = term$cov_model
-        )
-        stlmm_progress(verbose, "predict: finding ", term$name, " fitted-support neighbors")
-        if(predict_timing)
-          t0_neighbor <- proc.time()[["elapsed"]]
-        neighbor_index <- nngp_prediction_neighbors(
-          new_coords = new_coords,
-          support = graph$coords_ord,
-          m = graph$m,
-          cov_model = term$cov_model,
-          st_scale = st_scale_i,
-          term_name = term$name,
-          n_omp_threads = n_omp_threads
-        )
-        if(predict_timing)
-          message("predict timing: ", term$name, " NNGP neighbor search = ",
-                  round(proc.time()[["elapsed"]] - t0_neighbor, 3), " sec")
-      }
-      vecchia_graph <- NULL
-      if(term$term_type == "nngp" && nrow(new_coords) > 0L && identical(joint_method, "vecchia")){
-        stlmm_progress(verbose, "predict: building ", term$name, " Vecchia prediction graph")
-        if(predict_timing)
-          t0_vecchia <- proc.time()[["elapsed"]]
-        vecchia_graph <- nngp_prediction_vecchia_graph(
-          new_coords = new_coords,
-          support = graph$coords_ord,
-          m = pred_m %||% graph$m,
-          ordering = pred_ordering,
-          cov_model = term$cov_model,
-          st_scale = st_scale_i,
-          term_name = term$name,
-          n_omp_threads = n_omp_threads
-        )
-        if(predict_timing)
-          message("predict timing: ", term$name, " Vecchia NNGP prediction graph = ",
-                  round(proc.time()[["elapsed"]] - t0_vecchia, 3), " sec")
+        st_scale_i <- resolve_prediction_st_scale(st_scale, term$name, graph, term$cov_model)
+        stlmm_progress(verbose, "predict: finding ", term$name, " prediction neighbors")
+        blocks <- nngp_prediction_blocks(graph, term, new_coords, new_group, joint_method,
+                                         pred_m, pred_ordering, st_scale_i, n_omp_threads)
       }
     } else {
       stop("error: unsupported process term type ", term$term_type)
@@ -1160,11 +1085,8 @@ build_existing_support_prediction_backend <- function(object,
         new_coords = new_coords,
         new_group = new_group,
         new_id = as.integer(new_id),
-        neighbor_index = neighbor_index,
-        vecchia_coords_all = if(is.null(vecchia_graph)) NULL else vecchia_graph$coords_all,
-        vecchia_neighbor_index = if(is.null(vecchia_graph)) NULL else vecchia_graph$neighbor_index,
-        vecchia_neighbor_count = if(is.null(vecchia_graph)) NULL else vecchia_graph$neighbor_count,
-        vecchia_ord = if(is.null(vecchia_graph)) NULL else vecchia_graph$ord
+        nngp_blocks = blocks,
+        neighbor_index = if(is.null(new_group) && length(blocks)) blocks[[1L]]$neighbors
       )
     }
 
@@ -1174,6 +1096,64 @@ build_existing_support_prediction_backend <- function(object,
   }
 
   list(X = X0, Z = Z0, offset = offset0, process_maps = process_maps)
+}
+
+nngp_prediction_blocks <- function(graph, term, new_coords, new_group, method,
+                                   pred_m, ordering, st_scale, n_omp_threads){
+  rows <- seq_len(nrow(new_coords))
+  sites <- seq_len(nrow(graph$coords_ord))
+  if(is.null(new_group)){
+    targets <- list(rows)
+  } else {
+    targets <- split(rows, as.integer(new_group))
+    fitted <- split(sites, graph$group_index)
+  }
+  priority <- if(method == "vecchia" && is.numeric(ordering))
+    order(validate_ordering_vector(ordering, length(rows), "pred_ordering"))
+
+  lapply(seq_along(targets), function(k){
+    rows <- targets[[k]]
+    nodes <- if(is.null(new_group)) sites else fitted[[names(targets)[k]]] %||% integer()
+    coords <- new_coords[rows, , drop = FALSE]
+    support <- graph$coords_ord[nodes, , drop = FALSE]
+    block <- list(rows = rows, nodes = nodes)
+    if(method == "vecchia"){
+      local_order <- if(is.null(priority)) ordering else order(priority[rows])
+      block$vecchia <- nngp_prediction_vecchia_graph(
+        coords, support, pred_m %||% graph$m, local_order, term$cov_model,
+        st_scale, term$name, n_omp_threads)
+    } else if(length(nodes)){
+      block$neighbors <- nngp_prediction_neighbors(
+        coords, support, graph$m, term$cov_model, st_scale, term$name, n_omp_threads)
+    }
+    block
+  })
+}
+
+draw_nngp_prediction_blocks <- function(object, term, graph, map, recover_row, draw_index,
+                                        w_samples_ordered, method, n_omp_threads){
+  out <- matrix(0, length(draw_index), nrow(map$new_coords))
+  for(block in map$nngp_blocks){
+    nodes <- block$nodes
+    rows <- block$rows
+    coords <- map$new_coords[rows, , drop = FALSE]
+    if(method == "vecchia"){
+      v <- block$vecchia
+      out[, rows[v$ord]] <- simulate_nngp_prediction_nodes_vecchia(
+        object, term, graph, recover_row, draw_index, v$coords_all, v$neighbor_index,
+        v$neighbor_count, w_samples_ordered, n_omp_threads, nodes)
+    } else if(!length(nodes)){
+      pars <- process_covariance_draws(object, term, draw_index)
+      out[, rows] <- draw_gp_prediction_block(
+        graph$coords_ord[nodes, , drop = FALSE], coords, NULL, pars$sigma_sq, pars$theta,
+        term$cov_model, joint = method == "full")
+    } else {
+      simulate <- if(method == "full") simulate_nngp_prediction_nodes_joint else simulate_nngp_prediction_nodes
+      out[, rows] <- simulate(object, term, graph, recover_row, draw_index, coords, block$neighbors,
+                              w_samples_ordered, n_omp_threads, nodes)
+    }
+  }
+  out
 }
 
 nngp_prediction_neighbors <- function(new_coords,
@@ -1218,8 +1198,6 @@ nngp_prediction_vecchia_graph <- function(new_coords,
 
   if(nrow(new_coords) < 1L)
     stop("error: Vecchia NNGP prediction graph requires at least one new node")
-  if(nrow(support) < 1L)
-    stop("error: Vecchia NNGP prediction graph requires fitted support nodes")
   if(ncol(new_coords) != ncol(support))
     stop("error: prediction and fitted support coordinates have different dimensions")
 
@@ -1253,24 +1231,20 @@ nngp_prediction_vecchia_graph <- function(new_coords,
 
   n_all <- nrow(search_coords)
   m <- min(as.integer(m), n_all - 1L)
-  if(m < 1L)
-    stop("error: pred_m must leave at least one available neighbor")
-
-  nn <- mkNNIndx(search_coords, m = m, n_omp_threads = n_omp_threads)
-  nn_indx <- nn$nnIndx
-  nn_lu <- nn$nnIndxLU
   n_fit <- nrow(support)
   n_pred <- nrow(new_ord)
-  neighbor_index <- matrix(0L, nrow = n_pred, ncol = m)
+  neighbor_index <- matrix(0L, nrow = n_pred, ncol = max(1L, m))
   neighbor_count <- integer(n_pred)
-
-  for(j in seq_len(n_pred)){
-    row <- n_fit + j
-    start <- nn_lu[row] + 1L
-    count <- nn_lu[n_all + row]
-    neighbor_count[j] <- count
-    if(count > 0L)
-      neighbor_index[j, seq_len(count)] <- nn_indx[start + seq_len(count) - 1L] + 1L
+  if(m > 0L){
+    nn <- mkNNIndx(search_coords, m = m, n_omp_threads = n_omp_threads)
+    for(j in seq_len(n_pred)){
+      row <- n_fit + j
+      start <- nn$nnIndxLU[row]
+      count <- nn$nnIndxLU[n_all + row]
+      neighbor_count[j] <- count
+      if(count > 0L)
+        neighbor_index[j, seq_len(count)] <- nn$nnIndx[start + seq_len(count)] + 1L
+    }
   }
 
   list(
@@ -1608,7 +1582,8 @@ simulate_nngp_prediction_nodes <- function(object,
                                            new_coords,
                                            neighbor_index,
                                            w_samples_ordered = NULL,
-                                           n_omp_threads = NULL){
+                                           n_omp_threads = NULL,
+                                           nodes = seq_len(nrow(graph$coords_ord))){
 
   n_new <- nrow(new_coords)
   n_draw <- length(draw_index)
@@ -1617,10 +1592,10 @@ simulate_nngp_prediction_nodes <- function(object,
     return(matrix(0.0, nrow = n_draw, ncol = n_new))
   n_omp_threads <- resolve_n_omp_threads(object, n_omp_threads)
 
-  support <- graph$coords_ord
+  support <- graph$coords_ord[nodes, , drop = FALSE]
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
-  w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
+  w_fit <- w_samples_ordered[[term$name]][recover_row, nodes, drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
   theta_cols <- process_covariance_columns(term, term$theta_names)
   theta <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
@@ -1654,7 +1629,8 @@ simulate_nngp_prediction_nodes_joint <- function(object,
                                                  new_coords,
                                                  neighbor_index,
                                                  w_samples_ordered = NULL,
-                                                 n_omp_threads = NULL){
+                                                 n_omp_threads = NULL,
+                                                 nodes = seq_len(nrow(graph$coords_ord))){
 
   n_new <- nrow(new_coords)
   n_draw <- length(draw_index)
@@ -1663,10 +1639,10 @@ simulate_nngp_prediction_nodes_joint <- function(object,
     return(matrix(0.0, nrow = n_draw, ncol = n_new))
   invisible(resolve_n_omp_threads(object, n_omp_threads))
 
-  support <- graph$coords_ord
+  support <- graph$coords_ord[nodes, , drop = FALSE]
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
-  w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
+  w_fit <- w_samples_ordered[[term$name]][recover_row, nodes, drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
   theta_cols <- process_covariance_columns(term, term$theta_names)
   theta_draws <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
@@ -1755,7 +1731,8 @@ simulate_nngp_prediction_nodes_vecchia <- function(object,
                                                    neighbor_index,
                                                    neighbor_count,
                                                    w_samples_ordered = NULL,
-                                                   n_omp_threads = NULL){
+                                                   n_omp_threads = NULL,
+                                                   nodes = seq_len(nrow(graph$coords_ord))){
 
   n_pred <- length(neighbor_count)
   n_draw <- length(draw_index)
@@ -1766,7 +1743,7 @@ simulate_nngp_prediction_nodes_vecchia <- function(object,
 
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
-  w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
+  w_fit <- w_samples_ordered[[term$name]][recover_row, nodes, drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
   theta_cols <- process_covariance_columns(term, term$theta_names)
   theta <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
@@ -1781,7 +1758,7 @@ simulate_nngp_prediction_nodes_vecchia <- function(object,
   .Call(
     "stLMM_predict_nngp_vecchia_joint",
     coords_all,
-    as.integer(nrow(graph$coords_ord)),
+    as.integer(length(nodes)),
     neighbor_index,
     neighbor_count,
     w_fit,

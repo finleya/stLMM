@@ -274,6 +274,7 @@ build_graph_key <- function(spec, defaults = list(), formula_env = NULL){
   params <- modifyList(defaults, spec$params)
 
   if(identical(fun, "nngp")){
+    params$cov_params <- NULL
     cov_model <- params$cov_model %||% "exp"
     registry <- build_cor_model_registry()
     if(!is.null(formula_env) &&
@@ -575,7 +576,8 @@ make_nngp_graph <- function(coords,
                             st_scale = 1,
                             space_time = FALSE,
                             n_omp_threads = 1,
-                            nngp_search = c("fast", "brute")){
+                            nngp_search = c("fast", "brute"),
+                            group = NULL){
 
   if(!is.matrix(coords))
     stop("error: coords must be a matrix")
@@ -597,7 +599,7 @@ make_nngp_graph <- function(coords,
   space_time <- isTRUE(space_time)
   nngp_search <- match.arg(nngp_search)
 
-  if(m >= q)
+  if(is.null(group) && m >= q)
     stop(
       "error: m (", m,
       ") must be less than the number of spatial nodes (", q,
@@ -614,21 +616,33 @@ make_nngp_graph <- function(coords,
   )
   st_scale <- as.numeric(st_scale)
 
-  ord_info <- compute_nngp_order(search_coords, ordering)
-  coords_ord <- coords[ord_info$ord, , drop = FALSE]
-  search_coords_ord <- search_coords[ord_info$ord, , drop = FALSE]
-
-  indx <- switch(
-    nngp_search,
-    fast = mkNNIndx(search_coords_ord, m, n_omp_threads),
-    brute = mkNNIndxBrute(search_coords_ord, m, n_omp_threads)
-  )
-
-  nn_indx <- indx$nnIndx
-  nn_indx_lu <- indx$nnIndxLU
-
-  storage.mode(nn_indx) <- "integer"
-  storage.mode(nn_indx_lu) <- "integer"
+  if(is.numeric(ordering) && length(ordering) != q)
+    stop("error: nngp(): custom ordering vector must have length q = ", q, " unique spatial nodes")
+  priority <- if(is.numeric(ordering)) order(validate_ordering_vector(ordering, q))
+  groups <- if(is.null(group)) list(seq_len(q)) else split(seq_len(q), group, drop = TRUE)
+  ord <- counts <- integer(q)
+  edges <- vector("list", length(groups))
+  offset <- 0L
+  search <- switch(nngp_search, fast = mkNNIndx, brute = mkNNIndxBrute)
+  for(k in seq_along(groups)){
+    rows <- groups[[k]]
+    n <- length(rows)
+    local_order <- if(is.null(priority)) ordering else order(priority[rows])
+    ord_info <- compute_nngp_order(search_coords[rows, , drop = FALSE], local_order)
+    sites <- rows[ord_info$ord]
+    indices <- offset + seq_len(n)
+    ord[indices] <- sites
+    if(n > 1L){
+      nn <- search(search_coords[sites, , drop = FALSE], min(m, n - 1L), n_omp_threads)
+      counts[indices] <- nn$nnIndxLU[n + seq_len(n)]
+      edges[[k]] <- nn$nnIndx + offset
+    }
+    offset <- offset + n
+  }
+  if(sum(counts) > .Machine$integer.max)
+    stop("error: NNGP neighbor count exceeds the sparse index limit")
+  nn_indx <- as.integer(unlist(edges, use.names = FALSE))
+  nn_indx_lu <- c(cumsum(counts) - counts, counts)
 
   out <- list(
     graph_type = "nngp",
@@ -636,7 +650,7 @@ make_nngp_graph <- function(coords,
     q = q,
     dim = d,
     coords = coords,
-    coords_ord = coords_ord,
+    coords_ord = coords[ord, , drop = FALSE],
     coord_names = colnames(coords) %||% paste0("coord", seq_len(d)),
     m = m,
     st_scale = st_scale,
@@ -645,8 +659,8 @@ make_nngp_graph <- function(coords,
     nngp_search = nngp_search,
     ordering = ord_info$ordering_type,
     ordering_type = ord_info$ordering_type,
-    ord = ord_info$ord,
-    ord_inv = ord_info$ord_inv,
+    ord = ord,
+    ord_inv = order(ord),
     params = list(
       m = m,
       st_scale = st_scale,
@@ -658,6 +672,7 @@ make_nngp_graph <- function(coords,
     nnIndxLU = nn_indx_lu
   )
 
+  if(!is.null(group)) out$group_index <- as.integer(group[ord])
   class(out) <- "stLMM_graph"
   out
 }

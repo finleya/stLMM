@@ -3016,7 +3016,7 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
       nmin = (double)minv;
       nmax = (double)maxv;
       nmean = (double)total / (double)n_count;
-      if(g->type == GRAPH_DAGAR || g->type == GRAPH_DAGAR_TIME)
+      if(g->groupIndex || g->type == GRAPH_DAGAR || g->type == GRAPH_DAGAR_TIME)
         setListElementByName(diag_r, "zero_parent_nodes", Rf_ScalarInteger(zero));
     }
     {

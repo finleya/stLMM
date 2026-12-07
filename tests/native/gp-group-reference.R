@@ -20,12 +20,24 @@ check <- function(mode){
   prior <- list(sigma_sq = ig(3,1), phi = uniform(.2,1), lambda = uniform(.1,.3))
   if(separate)
     prior$by <- list(b = list(phi = uniform(1,3), lambda = uniform(.6,1.2)))
-  fit <- suppressWarnings(stLMM(z ~ 0 + gp(x, y, t, by = stand, cov_model = "sep_exp", cov_params = mode) +
-    ar1(t) + iid(stand), d, starting = list(tau_sq = fixed(.3),
-      gp_1 = list(sigma_sq = .8), ar1_1 = list(sigma_sq = fixed(.4), phi = fixed(-.5)),
-      iid_1 = list(sigma_sq = 1)), priors = list(iid_1 = list(sigma_sq = ig(3,1)), gp_1 = prior),
-    tuning = list(gp_1 = list(sigma_sq = 2, phi = .5, lambda = .4)), collapse_iid = TRUE,
-    n_samples = 1, verbose = FALSE))
+  # A full predecessor history within each stand gives the exact GP. Use
+  # first occurrence within stand to align the latent columns with H.
+  form <- z ~ 0 + gp(x, y, t, by = stand, cov_model = "sep_exp", cov_params = mode) + ar1(t) + iid(stand)
+  term <- "gp_1"
+  if(mode == "nngp"){
+    term <- "nngp_1"
+    priority <- seq_len(nrow(nodes))
+    form <- z ~ 0 + nngp(x, y, t, by = stand, cov_model = "sep_exp", ordering = priority, m = 15) +
+      ar1(t) + iid(stand)
+  }
+  st <- list(tau_sq = fixed(.3), ar1_1 = list(sigma_sq = fixed(.4), phi = fixed(-.5)),
+             iid_1 = list(sigma_sq = 1))
+  st[[term]] <- list(sigma_sq = .8)
+  priors <- list(iid_1 = list(sigma_sq = ig(3,1)))
+  priors[[term]] <- prior
+  tuning <- setNames(list(c(sigma_sq = 2, phi = .5, lambda = .4)), term)
+  fit <- suppressWarnings(stLMM(form, d, starting = st, priors = priors, tuning = tuning,
+                                collapse_iid = TRUE, n_samples = 1, verbose = FALSE))
   be <- fit$backend
   sigma <- c(a = .8, b = .8, c = .8)
   phi <- c(a = .6, b = .6, c = .6)
@@ -57,7 +69,7 @@ check <- function(mode){
   stopifnot(err < 1e-10, max(abs(colMeans(w))) < .06, max(abs(cov(w) - diag(ncol(w)))) < .075)
   err
 }
-errors <- vapply(c("shared", "separate"), check, numeric(1))
+errors <- vapply(c("shared", "separate", "nngp"), check, numeric(1))
 saveRDS(errors, args[2])
 print(errors)
-cat("Shared and separate space-time GP dense references passed. Maximum error", max(errors), "\n")
+cat("Grouped space-time GP and full-predecessor NNGP dense references passed. Maximum error", max(errors), "\n")

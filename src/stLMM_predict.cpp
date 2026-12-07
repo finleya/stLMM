@@ -386,8 +386,8 @@ extern "C" SEXP stLMM_predict_nngp_vecchia_joint(SEXP coords_all_r,
   n_all = INTEGER(Rf_getAttrib(coords_all_r, R_DimSymbol))[0];
   dim = INTEGER(Rf_getAttrib(coords_all_r, R_DimSymbol))[1];
   n_fit = as_int_scalar(n_fit_r, "n_fit");
-  if(n_fit < 1 || n_fit >= n_all)
-    Rf_error("n_fit must be positive and less than coords_all rows");
+  if(n_fit < 0 || n_fit >= n_all)
+    Rf_error("n_fit must be nonnegative and less than coords_all rows");
   n_pred = n_all - n_fit;
 
   if(INTEGER(Rf_getAttrib(w_fit_r, R_DimSymbol))[1] != n_fit)
@@ -432,7 +432,7 @@ extern "C" SEXP stLMM_predict_nngp_vecchia_joint(SEXP coords_all_r,
 
   for(node = 0; node < n_pred; node++){
     int count = neighbor_count[node];
-    if(count < 1 || count > m_max)
+    if(count < 0 || count > m_max || (count == 0 && n_fit + node > 0))
       Rf_error("neighbor_count contains an invalid value");
     for(k = 0; k < count; k++){
       int nbr = neighbor_index[node + n_pred * k] - 1;
@@ -491,6 +491,11 @@ extern "C" SEXP stLMM_predict_nngp_vecchia_joint(SEXP coords_all_r,
     for(node = 0; node < n_pred; node++){
       int count = neighbor_count[node];
       int target = n_fit + node;
+      if(count == 0){
+        w_all[target] = std::sqrt(sigma_sq[draw]) * z[draw + n_draw * node];
+        out[draw + n_draw * node] = w_all[target];
+        continue;
+      }
 
       for(k = 0; k < count * count; k++)
         C[k] = 0.0;

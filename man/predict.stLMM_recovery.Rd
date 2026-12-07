@@ -66,6 +66,9 @@ group and posterior iteration, respecting globally fixed values. All sites in
 that group use the same parameter draw. When only fitted-group overrides
 supply a free parameter's prior, predicting a new group requires a term-wide
 prior for that parameter.
+For grouped \code{nngp()}, an unseen group draws an independent field
+using the shared posterior variance and kernel parameters. Its process
+contribution has zero conditional mean and retains its process uncertainty.
 The option does not permit new fixed-effect factor levels,
 new residual-variance groups, or unsupported structured process locations.}
 \item{joint}{Logical; for new GP or NNGP nodes, whether to draw unique new
@@ -86,13 +89,15 @@ ignore \code{joint_method} and use exact joint Gaussian conditioning when
 \code{joint = TRUE}.}
 \item{pred_m}{Optional positive integer neighbor count for
 \code{joint_method = "vecchia"}. The default \code{NULL} uses the fitted
-NNGP term's \code{m}. The first prediction nodes always have the fitted support
-available; if fewer than \code{pred_m} history nodes are available, all
-available history nodes are used.}
+NNGP term's \code{m}. Each node uses up to \code{pred_m} available history
+nodes from its own group. The first node in an unseen group has an empty history.}
 \item{pred_ordering}{Ordering for unique new prediction nodes under
 \code{joint_method = "vecchia"}. May be one of the NNGP ordering options
 \code{"coord"}, \code{"default"}, \code{"maxmin"}, \code{"hilbert"},
 \code{"random"}, or a numeric permutation of the unique new prediction nodes.
+For grouped NNGP, indices enumerate new sites by fitted group order followed
+by unseen groups sorted by label, then by coordinates within group. A
+permutation sets the relative order within each group.
 For space-time NNGP terms, \code{"hilbert"} is currently rejected because the
 implemented Hilbert ordering is two-dimensional.}
 \item{st_scale}{\code{NULL}, a positive scalar, or a named positive vector/list
@@ -239,6 +244,13 @@ from its marginal conditional distribution given the fitted support. With
 conditional Gaussian distribution using the dense covariance among prediction
 nodes and fitted nodes. This is appropriate for small prediction sets and is
 dense in the number of unique new GP nodes.
+
+For grouped NNGP, all three prediction methods operate within each group.
+Coincident coordinates in distinct groups are distinct nodes. In an unseen
+group, marginal prediction draws each unique site independently conditional
+on the parameters, dense joint prediction draws from the kernel covariance
+on the requested sites, and Vecchia joint prediction conditions each site on
+up to \code{pred_m} earlier requested sites in the same group.
 
 For NNGP terms, \code{joint = FALSE} uses the independent new-node prediction
 approach based on nearest fitted-support neighbors, following the conditional

@@ -75,6 +75,7 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
 
   if(std::strcmp(graphTypeName, "nngp") == 0){
     g->type = GRAPH_NNGP;
+    init_process_groups(g, getListElement(graph_r, "group_index"));
     
     g->dim = as_int_scalar(getListElement(graph_r, "dim"), "graph$dim");
     coords_r = getListElement(graph_r, "coords_ord");
@@ -85,8 +86,8 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
     nnIndxLU_r = getListElement(graph_r, "nnIndxLU");
     if(TYPEOF(nnIndx_r) != INTSXP)
       Rf_error("graph$nnIndx must be integer");
-    if(TYPEOF(nnIndxLU_r) != INTSXP)
-      Rf_error("graph$nnIndxLU must be integer");
+    if(TYPEOF(nnIndxLU_r) != INTSXP || XLENGTH(nnIndxLU_r) != 2 * (R_xlen_t)g->nNode)
+      Rf_error("graph$nnIndxLU must contain a start and count for every node");
     
     g->nnIndx = INTEGER(nnIndx_r);
     nnLU = INTEGER(nnIndxLU_r);
@@ -113,6 +114,8 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
         int idx = g->nnIndx[g->nnStart[i] + k];
         if(idx < 0 || idx >= g->nNode)
           Rf_error("graph$nnIndx contains out-of-bounds neighbor index");
+        if(g->groupIndex && g->groupIndex[idx] != g->groupIndex[i])
+          Rf_error("NNGP neighbors must belong to the same group");
         if(idx >= i)
           Rf_error("graph$nnIndx violates NNGP history ordering");
       }

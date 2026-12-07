@@ -202,6 +202,18 @@ ordering is two-dimensional.
 Space-time covariance models include \code{cov_model = "sep_exp"},
 \code{"multi_res_sep_exp"}, and \code{"gneiting"}.
 
+\code{nngp(x, y, by = stand)} fits an independent nearest-neighbor field
+in each stand conditional on one shared variance and one shared set of kernel
+parameters (\code{cov_params = "shared"}). This includes space-time terms such
+as \code{nngp(x, y, time, by = stand, cov_model = "sep_exp")}. Each distinct
+stand and coordinate combination indexes one latent value. Ordering and
+neighbor selection take place within each stand. Each node uses up to
+\code{m} earlier sites in its stand. The first site has no parents, including
+in a stand with a single site. For a numeric ordering, number the distinct
+stand and coordinate combinations in order of first appearance and supply
+their permutation. Each stand retains its relative order in that permutation.
+Recovered \code{w_samples} use the original order of first appearance.
+
 \code{car(area_id, graph = g, car_model = "proper")} adds a CAR latent
 process over areal nodes defined by \code{g}, where \code{g} is produced by
 \code{\link{car_graph}}.

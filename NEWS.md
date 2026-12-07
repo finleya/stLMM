@@ -1,5 +1,11 @@
 # Development version
 
+- `nngp(x, y, by = stand)` fits one field per stand with shared covariance
+  parameters. Ordering, neighbors and prediction stay within each stand,
+  including for space-time kernels. Use `allow_new_levels = TRUE` to draw a
+  field for an unseen stand. Refit earlier models that supplied `by` to
+  `nngp()`, as those fits used pooled coordinates.
+
 - `gp(x, y, by = stand)` fits a separate field in each stand with shared
   covariance parameters. Grouping supports every GP kernel, including space–time
   kernels. New sites condition on their own stand. `allow_new_levels = TRUE`
