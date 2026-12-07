@@ -1,9 +1,10 @@
-# stLMM (development version)
+# stLMM 0.0.8
 
 - Gaussian residuals, IID terms, and structured processes accept
-  `scale_by = power_scale(x, reference = x0)`. The signed exponent scales the
-  component's amplitude at each observation or prediction row. Supply a normal
-  prior or fix the exponent. Use `share` to tie exponents across components.
+  `scale_by = power_scale(x, reference = x0)`. The residual standard deviation
+  or random-effect loading is multiplied by `(x / x0)^delta`. At the reference
+  value the multiplier is one. Supply a normal prior or fix the exponent.
+  Each component has its own exponent by default. Use `share` to tie exponents.
   Each estimated exponent appears once in `fit$samples$scale` and `as_samples(fit)`.
 
 - Added an Additional Article comparing small-area estimates with `sae` and
