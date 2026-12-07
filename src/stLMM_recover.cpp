@@ -156,7 +156,7 @@ static void recover_pg_w_draw(SamplerState *s,
 typedef struct {
   SamplerState sampler;
   SEXP betaSamples, alphaSamples, iidSigmaSamples, iidCovSamples, tauSamples;
-  SEXP residualVarianceSamples, processSigmaSamples, thetaSamples, drawIndex;
+  SEXP residualVarianceSamples, powerDraws, processSigmaSamples, thetaSamples, drawIndex;
   int pgIter, rngActive;
 } RecoveryState;
 
@@ -206,6 +206,9 @@ static SEXP recover_w_samples(void *data)
   if(!Rf_isReal(d->tauSamples) || LENGTH(d->tauSamples) != s->nSamples){
     Rf_error("tau_sq_samples has incompatible length");
   }
+  if(s->nPower && (!Rf_isReal(d->powerDraws) || !Rf_isMatrix(d->powerDraws) ||
+                   Rf_nrows(d->powerDraws) != s->nSamples || Rf_ncols(d->powerDraws) != s->nPower))
+    Rf_error("power draws have incompatible dimensions");
   if(!Rf_isMatrix(d->residualVarianceSamples) ||
      Rf_nrows(d->residualVarianceSamples) != s->nSamples ||
      Rf_ncols(d->residualVarianceSamples) != s->nResidualGroup){
@@ -269,6 +272,24 @@ static SEXP recover_w_samples(void *data)
     draw--;
 
     s->tauSq = REAL(d->tauSamples)[draw];
+    for(int k = 0; k < s->nPower; k++)
+      s->powerDelta[k] = REAL(d->powerDraws)[draw + (size_t)s->nSamples * k];
+    if(s->nIidPower){
+      if(!fill_iid_power(s, s->powerDelta, s->Zx)) Rf_error("invalid IID scale in recovered draw");
+      refresh_joint_iid_scale(s);
+    }
+    for(int t = 0; s->nPower && t < s->nTerms; t++){
+      TermState *term = s->terms + t;
+      if(term->powerRatio){
+        if(!fill_process_scale(term, s->powerDelta[term->powerIndex], term->scale))
+          Rf_error("invalid process scale in recovered draw");
+        refresh_joint_term_scale(s, t);
+      }
+    }
+    if(s->powerLogRatio){
+      if(!fill_power_precision(s, s->tauSq, s->powerDelta[s->residPower], s->obsPrecision))
+        Rf_error("invalid observation precision in recovered draw");
+    }
     if(s->residualModel == 2 || s->residualModel == 3){
       for(i = 0; i < s->nResidualGroup; i++){
         s->residualVariance[i] = REAL(d->residualVarianceSamples)[draw + s->nSamples * i];
@@ -392,6 +413,7 @@ extern "C" {
     d.iidCovSamples = iid_cov_samples_r;
     d.tauSamples = tau_samples_r;
     d.residualVarianceSamples = residual_variance_samples_r;
+    d.powerDraws = getListElement(backend_r, "power_draws");
     d.processSigmaSamples = process_sigma_samples_r;
     d.thetaSamples = theta_samples_r;
     d.drawIndex = draw_index_r;

@@ -1,5 +1,11 @@
 # stLMM (development version)
 
+- Gaussian residuals, IID terms, and structured processes accept
+  `scale_by = power_scale(x, reference = x0)`. The signed exponent scales the
+  component's amplitude at each observation or prediction row. Supply a normal
+  prior or fix the exponent. Use `share` to tie exponents across components.
+  Each estimated exponent appears once in `fit$samples$scale` and `as_samples(fit)`.
+
 - Added an Additional Article comparing small-area estimates with `sae` and
   `survey`, covering Fay–Herriot models, unit-level population prediction,
   and prediction for unsampled counties.

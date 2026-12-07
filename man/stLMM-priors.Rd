@@ -37,9 +37,9 @@ beta_dist(shape1, shape2)
 fixed(value)
 }
 \arguments{
-\item{mean, sd}{Mean and standard deviation for independent normal
-fixed-effect priors created by \code{normal()}. Scalars are recycled across
-fixed effects; vectors must match the number of fixed effects.}
+\item{mean, sd}{Mean and standard deviation for normal priors. Scalars are
+recycled across fixed effects. Fixed-effect prior vectors must match the number
+of fixed effects. A residual power exponent takes a scalar mean and SD.}
 \item{shape, scale}{For \code{ig()}, positive inverse-gamma shape and scale
 parameters. For \code{iw()}, a symmetric positive definite scale matrix. For \code{half_normal()}, positive standard-deviation scale.}
 \item{lower, upper}{Finite support limits for \code{uniform()}.}
@@ -79,8 +79,19 @@ require priors. Their values still define the likelihood and latent-process
 precision. If a fixed parameter also has an explicitly positive tuning value,
 \code{stLMM()} errors.
 
-\code{flat()} and \code{normal(mean, sd)} are fixed-effect priors and are
-currently accepted only as \code{priors = list(beta = ...)}. A flat beta prior
+A residual \code{\link{power_scale}} exponent takes an explicit
+\code{priors$resid$delta = normal(mean, sd)} prior on its signed value.
+For example, \code{normal(0, 0.5)} gives about 95 percent prior probability
+that doubling the covariate multiplies the residual SD by a factor between
+0.51 and 1.97. Use \code{starting$resid$delta = fixed(value)} to fix an
+exponent. The baseline scale prior applies at the supplied reference.
+An IID or structured process term uses \code{scale_delta} in its own control block, for
+example \code{priors$gp_1$scale_delta}. A named exponent shared by components
+uses one prior under \code{priors$scale}, for example
+\code{priors$scale$river$delta}. Use the same path in \code{starting} or \code{tuning}.
+
+For fixed effects, use \code{priors = list(beta = flat())} or
+\code{priors = list(beta = normal(mean, sd))}. A flat beta prior
 is the improper prior used by earlier versions of the sampler. A normal beta
 prior is an independent Gaussian prior on the fixed-effect coefficients. The
 Gaussian likelihood defaults to \code{flat()}; augmented non-Gaussian

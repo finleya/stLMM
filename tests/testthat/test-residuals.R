@@ -1,3 +1,60 @@
+test_that("fixed powers agree with known row variances for both IID strategies", {
+  dat <- data.frame(y = c(1, 2, 3, 2, 4, NA), site = rep(letters[1:2], each = 3),
+                    duration = c(1, 3, 5, 7, 9, NA))
+  for(collapse in c(FALSE, TRUE)){
+    for(delta in c(-0.5, 0, 0.5)){
+      dat$v <- 2 * (dat$duration / 5)^(2 * delta)
+      run <- function(formula, start){
+        set.seed(703)
+        fit <- stLMM(formula, dat, starting = start, collapse_iid = collapse,
+                     priors = list(iid_1 = list(sigma_sq = ig(3, 1))),
+                     n_samples = 20, verbose = FALSE)
+        if(collapse) recover(fit) else fit
+      }
+      fit <- run(y ~ iid(site) + resid(scale_by = power_scale(duration, reference = 5)),
+                 list(resid = list(delta = fixed(delta), tau_sq = fixed(2))))
+      known <- run(y ~ iid(site) + resid(model = "fixed", variance = v), NULL)
+      expect_equal(fit$beta_samples, known$beta_samples, tolerance = 1e-10)
+      expect_equal(fit$alpha_samples, known$alpha_samples, tolerance = 1e-10)
+      expect_equal(log_lik(fit), log_lik(known), tolerance = 1e-10)
+
+      newdat <- data.frame(site = c("b", "a"), duration = c(2, 12))
+      newdat$v <- 2 * (newdat$duration / 5)^(2 * delta)
+      set.seed(704)
+      actual <- predict(fit, newdat, y_samples = TRUE)$y_samples
+      set.seed(704)
+      expected <- predict(known, newdat, y_samples = TRUE)$y_samples
+      expect_equal(actual, expected, tolerance = 1e-10)
+      expect_equal(predict(fit, newdat["site"])$mu_samples,
+                   predict(fit, newdat)$mu_samples)
+      expect_error(predict(fit, newdat["site"], y_samples = TRUE), "duration")
+    }
+  }
+})
+
+test_that("power_scale requires a reference and uses the existing baseline sampler", {
+  expect_error(power_scale(duration), "reference")
+  expect_error(power_scale(duration, 0), "reference")
+  expect_error(power_scale(log(duration), 5), "bare column")
+  expect_error(resid(model = "group", scale_by = power_scale(duration, 5)), "tau_sq")
+  dat <- data.frame(y = c(1, 4, 2, 5), duration = c(1, 4, 9, 16))
+  model <- y ~ resid(scale_by = power_scale(duration, reference = 4))
+  set.seed(56)
+  power <- stLMM(model, dat, starting = list(resid = list(delta = fixed(0))),
+                 n_samples = 30, verbose = FALSE)
+  set.seed(56)
+  constant <- stLMM(y ~ 1, dat, n_samples = 30, verbose = FALSE)
+  expect_equal(power$tau_sq_samples, constant$tau_sq_samples)
+  expect_equal(power$beta_samples, constant$beta_samples)
+  expect_error(stLMM(y ~ 1, dat, starting = list(resid = list(delta = fixed(1))),
+                     n_samples = 2, verbose = FALSE),
+               "requires scale_by")
+  expect_error(stLMM(model, dat, n_samples = 2, verbose = FALSE), "fixed")
+  dat$duration[1] <- 0
+  expect_error(stLMM(model, dat, starting = list(resid = list(delta = fixed(0.5))),
+                     n_samples = 2, verbose = FALSE), "positive finite")
+})
+
 test_that("fixed residual variances remove tau_sq and recover weighted regression", {
   set.seed(320)
   n <- 24L

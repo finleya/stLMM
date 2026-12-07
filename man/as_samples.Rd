@@ -42,6 +42,12 @@ Prediction columns are named \code{mu_1}, \code{mu_2}, and so on, or
 \code{y_1}, \code{y_2}, and so on.
 }
 \value{
+For fits with an estimated Gaussian residual power, \code{resid_delta}
+contains the exponent from each retained iteration. The corresponding
+baseline variance is in \code{tau_sq}. IID and structured term powers have names such as \code{iid_1_scale_delta} or
+\code{gp_1_scale_delta}. A power explicitly shared across components appears
+once, for example as \code{shared_river_delta}.
+
 A data frame, or a list of data frames when \code{combine_chains = FALSE}.
 When \code{metadata = TRUE}, the first columns are \code{.chain} and
 \code{.iteration}. \code{.iteration} is the original MCMC iteration within

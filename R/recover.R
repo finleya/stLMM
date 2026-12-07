@@ -115,13 +115,25 @@ recover.stLMM <- function(object,
   residual_variance_samples <- object$residual_variance_samples
   if(is.null(residual_variance_samples))
     residual_variance_samples <- matrix(0.0, nrow = n_samples, ncol = 0L)
+  powers <- object$backend$power_parameters
+  residual <- object$backend$residual_model
+  # Older fits stored estimated power controls directly on the residual.
+  if(is.null(powers) && !is.null(residual$scale_by$parameter)){
+    powers <- list(resid_delta = list(start = residual$delta_start, prior = residual$delta_prior,
+                                      tune = residual$delta_tune, owner = 0L))
+    object$backend$power_parameters <- powers
+    object$backend$residual_model$power_index <- 1L
+  }
+  backend <- object$backend
+  if(length(powers))
+    backend$power_draws <- object$samples$scale[, names(powers), drop = FALSE]
 
   empty <- matrix(0.0, nrow = n_samples, ncol = 0L)
   stlmm_progress(verbose, if(joint_iid) "recover: sampling IID and structured effect draws" else
                  "recover: sampling latent process draws")
   out <- .Call(
     "stLMM_recover_w",
-    object$backend,
+    backend,
     object$beta_samples,
     alpha_samples,
     object$iid_sigma_sq_samples %||% empty,

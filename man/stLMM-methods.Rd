@@ -147,6 +147,10 @@ defaults to avoid drawing very large posterior or prediction objects by
 accident.
 }
 \details{
+For a power-scaled IID term, the stored random coefficients and the combined
+coefficients are evaluated at the term's reference covariate value. Use
+\code{predict()} for the contribution at a specified covariate value.
+
 Combined summaries construct each coefficient separately within every retained
 iteration and chain. For example, selecting a stand intercept and a parent-specific
 plot intercept gives \eqn{\beta_0 + u_{stand} + v_{stand,plot}}. A slope summary

@@ -67,8 +67,7 @@ fitted.stLMM <- function(object,
   }
 
   if(!is.null(object$alpha_samples) && ncol(object$alpha_samples) > 0L){
-    alpha_draws <- object$alpha_samples[iid_sample_rows(object, draw_index), , drop = FALSE]
-    mu <- mu + as.matrix(alpha_draws %*% Matrix::t(object$backend$Z))
+    mu <- mu + iid_mean_draws(object, object$backend$Z, draw_index)
   }
 
   if(has_process){
@@ -89,6 +88,10 @@ fitted.stLMM <- function(object,
         stop("error: malformed process map for ", term_name)
 
       term_mu <- w_i[recover_row, map, drop = FALSE]
+      if(!is.null(term$scale_by)){
+        power <- term_power_draws(term, object, draw_index)
+        term_mu <- if(is.matrix(power)) term_mu * power else sweep(term_mu, 2L, power, `*`)
+      }
 
       if(!is.null(term$x)){
         term_scale <- as.numeric(term$x)

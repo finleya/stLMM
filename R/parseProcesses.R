@@ -49,7 +49,7 @@ split_top_level_colon <- function(x){
   NULL
 }
 
-parse_process_call <- function(lbl){
+parse_process_call <- function(lbl, formula_env = NULL){
 
   colon_parts <- split_top_level_colon(lbl)
 
@@ -72,54 +72,26 @@ parse_process_call <- function(lbl){
     }
   }
 
-  m <- regexec("^([A-Za-z0-9_.]+)\\((.*)\\)$", proc_part)
-  hit <- regmatches(proc_part, m)[[1]]
-
-  if(length(hit) != 3L)
+  call <- str2lang(proc_part)
+  if(!is.call(call) || !is.symbol(call[[1L]]))
     stop("error: malformed process term ", lbl)
 
-  fun <- tolower(hit[2])
-  inside <- trimws(hit[3])
-
-  pipe_parts <- split_top_level(inside, split = "|")
-
-  if(length(pipe_parts) > 1L)
-    stop(
-      "error: use ",
-      fun,
-      "(...) without | in process terms: ",
-      lbl,
-      "; use iid(group) for grouped iid random effects"
-    )
-
-  param_string <- trimws(pipe_parts[1])
-
-  pieces <- split_top_level(param_string, split = ",")
-
-  args <- character(0)
+  fun <- tolower(as.character(call[[1L]]))
+  pieces <- as.list(call)[-1L]
+  keys <- names(pieces) %||% rep("", length(pieces))
+  if(anyDuplicated(keys[nzchar(keys)]))
+    stop("error: duplicated parameter in ", lbl)
+  if(any(vapply(pieces, function(arg) is.call(arg) && identical(arg[[1L]], as.name("|")), logical(1))))
+    stop("error: use ", fun, "(...) without | in process terms: ", lbl,
+         "; use iid(group) for grouped iid random effects")
+  args <- unname(vapply(pieces[!nzchar(keys)], deparse1, character(1)))
   params <- list()
-
-  for(p in pieces){
-
-    if(grepl("=", p, fixed = TRUE)){
-
-      kv <- strsplit(p, "=", fixed = TRUE)[[1]]
-
-      if(length(kv) != 2L)
-        stop("error: malformed parameter in ", lbl)
-
-      key <- trimws(kv[1])
-      val <- trimws(kv[2])
-
-      if(identical(key, "time_model")){
-        val <- gsub('^["\']|["\']$', "", val)
-      } else {
-        val <- tryCatch(eval(parse(text = val)), error = function(e) val)
-      }
-      params[[key]] <- val
-
-    } else {
-      args <- c(args, trimws(p))
+  # Prediction only needs the coordinate names from the stored term label.
+  if(!is.null(formula_env)){
+    for(key in setdiff(keys[nzchar(keys)], "scale_by")){
+      arg <- pieces[[key]]
+      params[[key]] <- if(identical(key, "time_model") && is.symbol(arg))
+        as.character(arg) else tryCatch(eval(arg, formula_env), error = function(e) deparse1(arg))
     }
   }
 
@@ -128,6 +100,7 @@ parse_process_call <- function(lbl){
     fun = fun,
     args = args,
     params = params,
+    scale_expr = pieces[["scale_by"]],
     group = NULL,
     coef_name = coef_name
   )
@@ -915,7 +888,7 @@ build_process_components <- function(formula,
     ))
   }
 
-  specs <- lapply(proc_labels, parse_process_call)
+  specs <- lapply(proc_labels, parse_process_call, formula_env = environment(formula))
   proc_names <- default_process_names(specs)
 
   keys <- vapply(
@@ -1003,6 +976,9 @@ build_process_components <- function(formula,
       comp$term$node_nobs <- obs_info$node_nobs
       comp$term$n_node <- obs_info$n_node
     }
+
+    if(!is.null(spec$scale_expr))
+      comp$term$scale_by <- eval_term_power(spec$scale_expr, environment(formula))
 
     terms_out[[i]] <- comp$term
     terms_out[[i]]$graph_id <- gid

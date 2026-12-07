@@ -1,3 +1,130 @@
+power_scale <- function(x, reference, share = NULL){
+  column <- substitute(x)
+  if(missing(x) || !is.symbol(column))
+    stop("error: x in power_scale() must be a bare column name")
+  if(missing(reference) || !is.numeric(reference) || length(reference) != 1L ||
+     !is.finite(reference) || reference <= 0)
+    stop("error: power_scale() requires a finite positive reference")
+  if(!is.null(share) && (!is.character(share) || length(share) != 1L || is.na(share) || !nzchar(share)))
+    stop("error: share must be a single nonempty name")
+  spec <- list(column = as.character(column), reference = as.double(reference))
+  spec$share <- share
+  structure(spec, class = "stLMM_power_scale")
+}
+
+eval_term_power <- function(expr, env){
+  value <- eval(expr, list(power_scale = power_scale), env)
+  if(!inherits(value, "stLMM_power_scale"))
+    stop("error: term scale_by requires power_scale()")
+  value
+}
+
+power_log_ratio <- function(scale_by, data, n){
+  if(is.matrix(data))
+    data <- as.data.frame(data)
+  x <- data[[scale_by$column]]
+  if(is.matrix(x) && ncol(x) == 1L)
+    x <- drop(x)
+  if(!is.numeric(x) || length(x) != n || !is.null(dim(x)))
+    stop("error: power_scale() requires numeric column '", scale_by$column, "' in the data")
+  valid <- is.finite(x) & x > 0
+  x[!valid] <- NA_real_
+  log(x) - log(scale_by$reference)
+}
+
+# Resolve sharing once, independently of the graph or the sampler strategy.
+power_controls <- function(specs, controls){
+  groups <- lapply(specs, function(s) s$share)
+  shared <- unique(unlist(groups, use.names = FALSE))
+  for(key in shared){
+    use <- specs[vapply(groups, identical, logical(1), key)]
+    if(!all(vapply(use, identical, logical(1), use[[1L]])))
+      stop("error: conflicting power_scale() covariates or references for share '", key, "'")
+  }
+  for(cfg in controls){
+    if(!is.null(cfg$scale) && (!is.list(cfg$scale) || is.null(names(cfg$scale)) ||
+       anyDuplicated(names(cfg$scale)) || length(setdiff(names(cfg$scale), shared))))
+      stop("error: scale controls must be named by a share used in the model")
+  }
+  out <- list()
+  for(owner in names(specs)){
+    share <- specs[[owner]]$share
+    out[[owner]] <- lapply(controls, function(cfg){
+      block <- cfg[[owner]]
+      field <- if(owner == "resid") "delta" else "scale_delta"
+      delta <- if(field %in% names(block)) block[[field]]
+      if(is.null(share)) return(delta)
+      if(!is.null(delta))
+        stop("error: specify the shared exponent once under scale$", share, "$delta")
+      block <- cfg$scale[[share]]
+      if(is.null(block)) return(NULL)
+      if(!identical(names(block), "delta"))
+        stop("error: shared scale controls must contain delta")
+      block[["delta"]]
+    })
+  }
+  out
+}
+
+build_power_binding <- function(scale_by, owner, data, n, observed, start, prior, tune, chains){
+  ratio <- power_log_ratio(scale_by, data, n)
+  if(any(!is.finite(ratio[observed])))
+    stop("error: power_scale() requires positive finite covariates for observed responses")
+  model <- list(scale_by = scale_by)
+  if(is_fixed_parameter(start)){
+    if(!is.null(prior))
+      stop("error: a fixed power takes no prior")
+    if(!is.null(tune) && !identical(as.double(tune), 0))
+      stop("error: tuning for a fixed power must be zero")
+    model$scale_by$fixed <- model$delta <- start$value
+    model$sd_multiplier <- exp(start$value * ratio)
+    if(owner == "resid"){
+      model$relative_precision_obs <- 1 / model$sd_multiplier[observed]^2
+      if(any(!is.finite(model$relative_precision_obs) | model$relative_precision_obs <= 0))
+        stop("error: fixed power gives invalid precision for observed responses")
+    }
+    return(model)
+  }
+  if(!inherits(prior, "stLMM_prior") || !identical(prior$family, "normal"))
+    stop("error: supply a normal prior or a fixed starting value for the power on ", owner)
+  mu <- prior$parameters$mean
+  sd <- prior$parameters$sd
+  if(!is.numeric(mu) || length(mu) != 1L || !is.finite(mu) ||
+     !is.numeric(sd) || length(sd) != 1L || !is.finite(sd) || sd <= 0)
+    stop("error: the power prior requires a finite mean and positive finite SD")
+  if(!is.null(start) && (!is.numeric(start) || !length(start) %in% c(1L, chains) || any(!is.finite(start))))
+    stop("error: the starting exponent must be finite and have length one or chains")
+  if(is.null(tune)) tune <- 0.1
+  if(!is.numeric(tune) || length(tune) != 1L || !is.finite(tune) || tune <= 0)
+    stop("error: the exponent tuning must be a positive finite proposal SD; use fixed() to hold the power fixed")
+
+  model$scale_by$parameter <- if(!is.null(scale_by$share)){
+    paste0("shared_", scale_by$share, "_delta")
+  } else if(owner == "resid"){
+    "resid_delta"
+  } else {
+    paste0(owner, "_scale_delta")
+  }
+  model$log_ratio <- ratio
+  model$log_ratio_obs <- ratio[observed]
+  model$delta_start <- as.double(if(is.null(start)) mu else start[1])
+  model$delta_prior <- c(mean = as.double(mu), sd = as.double(sd))
+  model$delta_tune <- as.double(tune)
+  model
+}
+
+term_power_draws <- function(term, object, draws, newdata = NULL, n = length(term$map), rows = seq_len(n)){
+  spec <- term$scale_by
+  if(is.null(newdata) && !is.null(spec$fixed)) return(term$power_multiplier[rows])
+  ratio <- if(is.null(newdata)) term$power_log_ratio else power_log_ratio(spec, newdata, n)
+  ratio <- ratio[rows]
+  value <- if(is.null(spec$parameter)) exp(spec$fixed * ratio) else
+    exp(outer(object$samples$scale[draws, spec$parameter], ratio))
+  if(any(!is.finite(value) | value <= 0))
+    stop("error: power gives missing or invalid loadings for ", term$name)
+  value
+}
+
 resid <- function(model = c("tau_sq", "constant", "fixed", "group", "scaled"),
                   group,
                   variance,
@@ -11,10 +138,18 @@ resid <- function(model = c("tau_sq", "constant", "fixed", "group", "scaled"),
                   kappa_log_prior = c(mean = 0, sd = 1),
                   tau0_sq_log_prior = NULL,
                   starting = NULL,
-                  tuning = 0.1){
+                  tuning = 0.1,
+                  scale_by = NULL){
   model <- match.arg(model)
   if(model == "constant")
     model <- "tau_sq"
+
+  if(!is.null(scale_by)){
+    if(model != "tau_sq" || !inherits(scale_by, "stLMM_power_scale"))
+      stop("error: scale_by requires power_scale() with the tau_sq residual model")
+    return(structure(list(type = "power_variance", scale_by = scale_by),
+                     class = "stLMM_residual"))
+  }
 
   if(model == "tau_sq"){
     return(structure(
@@ -166,11 +301,12 @@ build_resid_components <- function(formula, data){
 
   if(length(resid_labels) > 1L)
     stop("error: only one resid() term is allowed")
-  if(grepl(":", resid_labels))
+  residual_call <- str2lang(resid_labels)
+  if(!identical(residual_call[[1L]], as.name("resid")))
     stop("error: resid() defines the Gaussian residual variance model and cannot be used in interactions")
 
-  eval_env <- list2env(list(resid = resid), parent = environment(formula))
-  residual <- eval(parse(text = resid_labels), envir = eval_env)
+  eval_env <- list2env(list(resid = resid, power_scale = power_scale), parent = environment(formula))
+  residual <- eval(residual_call, envir = eval_env)
   if(!inherits(residual, "stLMM_residual") || is.null(residual$type))
     stop("error: resid() did not produce a valid stLMM residual model")
 

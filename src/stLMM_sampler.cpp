@@ -456,14 +456,9 @@ double log_prior_kernel_original(double x, PriorSpec prior)
   }
 }
 
-double log_cov_params_target_collapsed(SamplerState *s, const double *resid)
+static double add_covariance_log_priors(SamplerState *s, double out)
 {
   int i, j;
-  double out;
-
-  out = compute_logDetV(s);
-  out = -0.5 * (out + quadform_Vinv(s, resid));
-
   if(is_augmented_likelihood(s)){
     /* No tau_sq term: augmented likelihoods own their observation precision. */
   } else if(s->residualModel == 0 && s->tauTune > 0.0){
@@ -484,6 +479,11 @@ double log_cov_params_target_collapsed(SamplerState *s, const double *resid)
       }
   }
 
+  for(int k = 0; k < s->nPower; k++){
+    const double z = (s->powerDelta[k] - s->powers[k].mean) / s->powers[k].sd;
+    out -= 0.5 * z * z;
+  }
+
   for(i = 0; i < s->nTerms; i++){
     TermState *term = s->terms + i;
     if(term->sigmaSqTune > 0.0)
@@ -501,9 +501,25 @@ double log_cov_params_target_collapsed(SamplerState *s, const double *resid)
   return out;
 }
 
+// For a separate IID update the proposal can change Z while alpha is held
+// fixed. Form y - X beta - Z(delta) alpha using the currently bound design.
+static const double *covariance_residual(SamplerState *s, const double *resid)
+{
+  if(!s->nIidPower || s->collapseIid) return resid;
+  sparse_Z_mult(s, s->alpha, s->Za);
+  for(int i = 0; i < s->n; i++) s->Za[i] = resid[i] - s->Za[i];
+  return s->Za;
+}
+
+double log_cov_params_target_collapsed(SamplerState *s, const double *resid)
+{
+  double loglik = -0.5 * (compute_logDetV(s) + quadform_Vinv(s, covariance_residual(s, resid)));
+  return add_covariance_log_priors(s, loglik);
+}
+
 int log_cov_params_target_collapsed_try(SamplerState *s, const double *resid, double *out)
 {
-  int i, j;
+  int i;
   double logdetQw, logdetR, logdetV;
 
   if(!logdet_Qw_blocks_try(s, &logdetQw))
@@ -516,47 +532,16 @@ int log_cov_params_target_collapsed_try(SamplerState *s, const double *resid, do
     logdetR -= std::log(s->obsPrecision[i]);
   logdetV = logdetR + logDetFactor(s->M_lat_fac) - logdetQw;
 
-  *out = -0.5 * (logdetV + quadform_Vinv(s, resid));
+  *out = -0.5 * (logdetV + quadform_Vinv(s, covariance_residual(s, resid)));
 
-  if(is_augmented_likelihood(s)){
-    /* No tau_sq term: augmented likelihoods own their observation precision. */
-  } else if(s->residualModel == 0 && s->tauTune > 0.0){
-    *out += log_prior_kernel_original(s->tauSq, s->tauSqPrior)
-          + std::log(s->tauSq);
-  } else if(s->residualModel == 2){
-    for(i = 0; i < s->nResidualGroup; i++)
-      if(s->residualVarianceTune[i] > 0.0)
-        *out += log_prior_kernel_original(s->residualVariance[i],
-                                          s->residualVariancePrior[i])
-              + std::log(s->residualVariance[i]);
-  } else if(s->residualModel == 3){
-    for(i = 0; i < s->nResidualGroup; i++)
-      if(s->residualVarianceTune[i] > 0.0){
-        double z = (std::log(s->residualVariance[i]) - s->residualVarianceMeanLog[i]) /
-                   s->residualVarianceSdLog[i];
-        *out += -0.5 * z * z;
-      }
-  }
-
-  for(i = 0; i < s->nTerms; i++){
-    TermState *term = s->terms + i;
-    if(term->sigmaSqTune > 0.0)
-      *out += log_prior_kernel_original(term->sigmaSq, term->sigmaSqPrior)
-            + std::log(term->sigmaSq);
-    for(j = 0; j < term->thetaDim; j++)
-      if(term->thetaTune[j] > 0.0)
-        *out += log_prior_kernel_original(term->theta[j], term->thetaPrior[j])
-              + theta_log_jacobian(term->theta[j], term->thetaLower[j], term->thetaUpper[j]);
-  }
-
-  if(s->iidMetropolis)
-    *out += log_iid_covariance_target(s);
-
+  *out = add_covariance_log_priors(s, *out);
   return R_FINITE(*out);
 }
 
 typedef struct {
   double tauSq;
+  double *powerDelta;
+  double *obsPrecision;
   double *residualVariance;
   cholmod_sparse *M_lat;
   cholmod_factor *M_lat_fac;
@@ -571,12 +556,29 @@ typedef struct {
   double *reCovLogDet;
 } CovBindingSave;
 
+// Exchange only the numerical loadings. Row indices and the symbolic factor stay valid.
+static void swap_power_loadings(SamplerState *s, CovProposalState *p)
+{
+  if(p->iidPowerChanged){
+    std::swap(s->Zx, p->powerZ);
+    refresh_joint_iid_scale(s);
+  }
+  for(int t = 0; t < s->nTerms; t++){
+    if(s->terms[t].powerRatio){
+      std::swap(s->terms[t].scale, p->powerScale[t]);
+      refresh_joint_term_scale(s, t);
+    }
+  }
+}
+
 CovBindingSave bind_cov_proposal_state(SamplerState *s, CovProposalState *p)
 {
   int t;
   CovBindingSave save;
 
   save.tauSq = s->tauSq;
+  save.powerDelta = s->powerDelta;
+  save.obsPrecision = s->obsPrecision;
   save.residualVariance = (double*)R_alloc(s->nResidualGroup > 0 ? s->nResidualGroup : 1, sizeof(double));
   for(t = 0; t < s->nResidualGroup; t++)
     save.residualVariance[t] = s->residualVariance[t];
@@ -602,6 +604,12 @@ CovBindingSave bind_cov_proposal_state(SamplerState *s, CovProposalState *p)
     s->reCovLogDet = p->reCovLogDet;
   }
   s->tauSq = p->tauSq;
+  if(s->nPower){
+    s->powerDelta = p->powerDelta;
+    swap_power_loadings(s, p);
+  }
+  if(s->powerLogRatio)
+    s->obsPrecision = p->powerPrecision;
   for(t = 0; t < s->nResidualGroup; t++)
     s->residualVariance[t] = p->residualVariance[t];
   s->M_lat = p->M_lat;
@@ -639,6 +647,9 @@ void restore_cov_binding(SamplerState *s, CovBindingSave *save)
   s->reCovChol = save->reCovChol;
   s->reCovLogDet = save->reCovLogDet;
   s->tauSq = save->tauSq;
+  s->powerDelta = save->powerDelta;
+  if(s->nPower) swap_power_loadings(s, &s->covProp);
+  s->obsPrecision = save->obsPrecision;
   for(t = 0; t < s->nResidualGroup; t++)
     s->residualVariance[t] = save->residualVariance[t];
   s->M_lat = save->M_lat;
@@ -686,6 +697,12 @@ void accept_cov_proposal_state(SamplerState *s, CovProposalState *p)
   tmpDouble = s->tauSq;
   s->tauSq = p->tauSq;
   p->tauSq = tmpDouble;
+  if(s->nPower){
+    std::swap(s->powerDelta, p->powerDelta);
+    swap_power_loadings(s, p);
+  }
+  if(s->powerLogRatio)
+    std::swap(s->obsPrecision, p->powerPrecision);
   for(t = 0; t < s->nResidualGroup; t++){
     tmpDouble = s->residualVariance[t];
     s->residualVariance[t] = p->residualVariance[t];
@@ -750,6 +767,8 @@ void pack_cov_eta(SamplerState *s, double *eta)
   for(k = 0; k < p->dim; k++){
     if(p->paramType[k] == 0){
       eta[k] = std::log(s->tauSq);
+    } else if(p->paramType[k] == COV_POWER){
+      eta[k] = s->powerDelta[p->paramTerm[k]];
     } else if(p->paramType[k] == 3){
       t = p->paramTerm[k];
       eta[k] = std::log(s->residualVariance[t]);
@@ -815,6 +834,8 @@ void unpack_cov_eta_to_proposal(SamplerState *s, const double *eta)
   for(k = 0; k < p->dim; k++){
     if(p->paramType[k] == 0){
       p->tauSq = std::exp(eta[k]);
+    } else if(p->paramType[k] == COV_POWER){
+      p->powerDelta[p->paramTerm[k]] = eta[k];
     } else if(p->paramType[k] == 3){
       t = p->paramTerm[k];
       p->residualVariance[t] = std::exp(eta[k]);
@@ -1093,6 +1114,37 @@ int cov_params_block_mh_collapsed_step(SamplerState *s, CovProposalBlock *block,
     Rf_error("non-finite IID covariance target at the current state");
 
   draw_adaptive_cov_block_proposal(s, block);
+  p->iidPowerChanged = false;
+  for(int b = 0; b < s->nIidPower; b++){
+    const int k = s->iidPowers[b].index;
+    if(p->powerDelta[k] != s->powerDelta[k]){
+      p->iidPowerChanged = true;
+      break;
+    }
+  }
+  if(p->iidPowerChanged && !fill_iid_power(s, p->powerDelta, p->powerZ))
+    return 0;
+  if(block->conditionalIidPowerOnly){
+    // Conditional on alpha, only the mean and power prior change. Reuse the
+    // current covariance factor for both targets.
+    std::swap(s->powerDelta, p->powerDelta);
+    if(p->iidPowerChanged) std::swap(s->Zx, p->powerZ);
+    logPostProp = log_cov_params_target_collapsed(s, resid);
+    if(R_FINITE(logPostProp) && std::log(runif(0.0, 1.0)) < logPostProp - logPostOld)
+      return 1;
+    if(p->iidPowerChanged) std::swap(s->Zx, p->powerZ);
+    std::swap(s->powerDelta, p->powerDelta);
+    return 0;
+  }
+  if(s->powerLogRatio && !fill_power_precision(s, p->tauSq, p->powerDelta[s->residPower], p->powerPrecision))
+    return 0;
+  if(s->nPower){
+    for(i = 0; i < s->nTerms; i++){
+      TermState *term = s->terms + i;
+      if(term->powerRatio && !fill_process_scale(term, p->powerDelta[term->powerIndex], p->powerScale[i]))
+        return 0;
+    }
+  }
   if(s->collapseIid && !p->iidValid)
     return 0;
   if(s->iidMetropolis)
@@ -1296,7 +1348,10 @@ static SamplerIterationResult update_separate_iid_iteration(SamplerState *s,
   if(s->nRE > 0)
     update_sigmaSqRE_gibbs(s);
 
-  update_resid_for_current_fixed_random(s, betaCurrent, alphaCurrent, resid);
+  if(s->nIidPower)
+    update_mean_without_alpha(s, betaCurrent, resid);
+  else
+    update_resid_for_current_fixed_random(s, betaCurrent, alphaCurrent, resid);
   result.covAccepted = update_covariance_iteration(s, resid, warmup);
 
   if(is_augmented_likelihood(s) && s->qLatTotal > 0){
@@ -1702,6 +1757,8 @@ static void cov_param_label(SamplerState *s, CovProposalState *p, int idx, char 
 
   if(p->paramType[idx] == 0){
     std::snprintf(label, labelSize, "log(tau_sq)");
+  } else if(p->paramType[idx] == COV_POWER){
+    std::snprintf(label, labelSize, "%s", s->powers[p->paramTerm[idx]].name);
   } else if(p->paramType[idx] == 3){
     t = p->paramTerm[idx];
     if(s->residualModel == 3 && t == 0)
@@ -2056,7 +2113,7 @@ extern "C" {
     SEXP phase_seconds_r, phase_names_r;
     SEXP beta_samples_r, alpha_samples_r, tau_samples_r, residual_variance_samples_r, sigma_re_samples_r, theta_samples_r, process_sigma_samples_r;
     SEXP term_labels_r, theta_accept_r, covariance_acceptance_r, w_samples_r, recover_iter_r, adaptive_metropolis_r;
-    double *iidCovSamples, *sizeSamples;
+    double *iidCovSamples, *sizeSamples, *powerSamples;
     double *betaSamples, *alphaSamples, *tauSamples, *residualVarianceSamples, *sigmaSqRESamples, *thetaSamples, *processSigmaSamples;
     double *betaCurrent, *alphaCurrent, *resid, *wSamples, *wCurrent;
     int *recoverIter;
@@ -2117,6 +2174,7 @@ extern "C" {
     thetaSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) * (s.nThetaTotal > 0 ? s.nThetaTotal : 1), sizeof(double));
     processSigmaSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) * (s.nTerms > 0 ? s.nTerms : 1), sizeof(double));
     tauSamples = (double*)R_alloc(s.nSamples > 0 ? s.nSamples : 1, sizeof(double));
+    powerSamples = s.nPower ? (double*)R_alloc((size_t)s.nSamples * s.nPower, sizeof(double)) : NULL;
     residualVarianceSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) *
                                                (s.nResidualGroup > 0 ? s.nResidualGroup : 1),
                                                sizeof(double));
@@ -2219,6 +2277,8 @@ extern "C" {
 	thetaOffset += s.terms[i].thetaDim;
       }
       tauSamples[iter] = s.tauSq;
+      for(int k = 0; k < s.nPower; k++)
+        powerSamples[iter + (size_t)s.nSamples * k] = s.powerDelta[k];
       if(s.nbSizeEstimate)
         sizeSamples[iter] = s.nbSize;
       for(i = 0; i < s.nResidualGroup; i++)
@@ -2256,8 +2316,9 @@ extern "C" {
     UNPROTECT(1);
     PROTECT(term_description_r = build_term_description_object(&s, backend_r, s.nSamples));
     
-    PROTECT(out = Rf_allocVector(VECSXP, s.nbSizeEstimate ? 18 : 16));
-    PROTECT(outNames = Rf_allocVector(STRSXP, s.nbSizeEstimate ? 18 : 16));
+    const int nOutputs = 16 + 2 * s.nbSizeEstimate + (powerSamples != NULL);
+    PROTECT(out = Rf_allocVector(VECSXP, nOutputs));
+    PROTECT(outNames = Rf_allocVector(STRSXP, nOutputs));
     PROTECT(iid_cov_samples_r = Rf_allocMatrix(REALSXP, s.nSamples, s.nRECovElements));
     for(z = 0; z < (size_t)s.nSamples * s.nRECovElements; z++)
       REAL(iid_cov_samples_r)[z] = iidCovSamples[z];
@@ -2341,6 +2402,13 @@ extern "C" {
       SET_STRING_ELT(outNames, 16, Rf_mkChar("size_samples"));
       SET_STRING_ELT(outNames, 17, Rf_mkChar("size_metropolis"));
       UNPROTECT(2);
+    }
+    if(powerSamples){
+      SEXP draws = PROTECT(Rf_allocMatrix(REALSXP, s.nSamples, s.nPower));
+      std::copy(powerSamples, powerSamples + (size_t)s.nSamples * s.nPower, REAL(draws));
+      SET_VECTOR_ELT(out, nOutputs - 1, draws);
+      SET_STRING_ELT(outNames, nOutputs - 1, Rf_mkChar("scale_samples"));
+      UNPROTECT(1);
     }
     Rf_namesgets(out, outNames);
 

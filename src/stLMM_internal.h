@@ -31,6 +31,9 @@
 #include "corModels.h"
 #include "utils.h"
 
+// Adaptive proposal coordinate for a signed scale exponent.
+constexpr int COV_POWER = 6;
+
 enum GraphType {
   GRAPH_NNGP,
   GRAPH_GP,
@@ -140,6 +143,8 @@ typedef struct {
 
   double *x;
   double *scale;
+  const double *powerRatio;
+  int powerIndex;
 
   double sigmaSq;
   double sigmaSqTune;
@@ -184,6 +189,7 @@ typedef struct {
 typedef struct {
   int dim;
   int *paramIndex;
+  bool conditionalIidPowerOnly;
   int batchLength;
   int batchPos;
   int batchIndex;
@@ -273,6 +279,10 @@ typedef struct {
   double *batchAcceptHistory;
   double *proposalScaleHistory;
   double tauSq;
+  double *powerDelta, *powerPrecision;
+  double **powerScale;
+  double *powerZ;
+  bool iidPowerChanged;
   double *residualVariance;
   double *sigmaSq;
   double **theta;
@@ -355,6 +365,15 @@ typedef struct {
   int *Zi;
   double *Zx;
   int Z_nnz;
+  // Each formula occupies one contiguous interval of sparse Z entries.
+  struct IidPower {
+    int begin, end, index;
+    const double *ratio;
+  } *iidPowers;
+  int nIidPower;
+  const double *baseZx;
+  double *iidAmplitude;
+  int *zToH;
 
   /* Fixed row-wise mapping for the joint system, ordered as (w, alpha).
      qLatTotal continues to count structured coefficients only. */
@@ -385,6 +404,14 @@ typedef struct {
   double tauSqScale;
   PriorSpec tauSqPrior;
   double tauTune;
+  const double *powerLogRatio;
+  int nPower, residPower;
+  struct PowerControl {
+    const char *name;
+    double mean, sd, tune;
+    int owner;
+  } *powers;
+  double *powerDelta;
   int residualModel; /* 0 = global tau_sq, 1 = fixed variance, 2 = group IG, 3 = scaled */
   double *obsPrecision;
   double *obsPrecisionFixed;
@@ -507,6 +534,11 @@ void apply_H_transpose_weighted(SamplerState *s, const double *vObs, double *out
 void apply_H_multiple(SamplerState *s, const double *vLat, int ncol, double *outObs);
 void apply_H_transpose_weighted_multiple(SamplerState *s, const double *vObs, int ncol, double *outLat);
 void refresh_observation_precision(SamplerState *s);
+bool fill_iid_power(SamplerState *s, const double *delta, double *values);
+void refresh_joint_iid_scale(SamplerState *s);
+bool fill_process_scale(const TermState *term, double delta, double *value);
+void refresh_joint_term_scale(SamplerState *s, int t);
+bool fill_power_precision(const SamplerState *s, double tauSq, double delta, double *precision);
 void assemble_M_lat_numeric(SamplerState *s);
 void apply_A_transpose(SamplerState *s, const double *vObs, double *outLat);
 void apply_A_transpose_weighted(SamplerState *s, const double *vObs, double *outLat);

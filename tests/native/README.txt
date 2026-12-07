@@ -114,3 +114,27 @@ be reported separately. A single simulated dataset per case does not establish
 universal performance or interval coverage. Whole-process RSS includes libraries,
 retained samples and extraction; R object.size can count shared components more
 than once, and sparse counts alone are not a total-memory measure.
+
+Observed-covariate power validation
+-----------------------------------
+From the package source root, select the installed build with R_LIBS and run:
+  Rscript tests/native/power-reference.R results.csv 20 1
+
+The second argument gives the number of independently simulated datasets per
+process family (default 6). The last argument is the number of worker processes
+(default 1; use more on Unix). Seeds are fixed by family and replicate. Set
+OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 for parallel runs.
+
+This check covers GP, two-neighbor NNGP, AR(1), CAR, DAGAR, CAR-time and
+DAGAR-time. Each dataset has an estimated process exponent. Alternating cases
+share it with the nugget or fix a different residual exponent. Three chains
+are compared with one-dimensional quadrature after integrating out the latent
+Gaussian effects. Two responses withheld at represented support locations
+check joint predictive means, variances and covariance. The CSV reports signed
+discrepancies in Monte Carlo standard errors, rank R-hat, effective sample
+sizes and the generating power. The worker exits with an error if any
+comparison exceeds six Monte Carlo standard errors, R-hat reaches 1.03, or
+bulk or tail ESS falls to 150. These scenarios hold baseline covariances fixed.
+The regular testthat power tests also cover estimated baseline variances,
+fixed effects, IID covariance, distinct and shared powers, new sites and
+groups, and both IID sampling strategies.

@@ -163,6 +163,8 @@ print.stLMM <- function(x, ...){
   if(identical(family_name, "binomial") ||
      identical(family_name, "negative_binomial"))
     cat("  residual variance: not used for Polya-Gamma likelihood\n", sep = "")
+  else if(identical(residual_type, "power_variance"))
+    cat("  residual variance: covariate-scaled tau_sq\n")
   else if(identical(residual_type, "fixed_variance"))
     cat("  residual variance: fixed row-specific values\n", sep = "")
   else if(identical(residual_type, "group_ig_variance"))
@@ -319,6 +321,8 @@ print.summary_stLMM <- function(x, digits = max(3L, getOption("digits") - 3L), .
   if(identical(x$family, "binomial") ||
      identical(x$family, "negative_binomial"))
     cat("  residual variance: not used for Polya-Gamma likelihood\n", sep = "")
+  else if(identical(x$residual_model, "power_variance"))
+    cat("  residual variance: covariate-scaled tau_sq\n")
   else if(identical(x$residual_model, "fixed_variance"))
     cat("  residual variance: fixed row-specific values\n", sep = "")
   else if(identical(x$residual_model, "group_ig_variance"))

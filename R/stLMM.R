@@ -879,6 +879,12 @@ stLMM <- function(formula, data = parent.frame(),
         tune_block  <- normalize_param_block(get_term_block(tuning, term), tune_where)
         prior_block <- normalize_param_block(get_term_block(priors, term), prior_where)
 
+        if(!is.null(term$scale_by)){
+            start_block$scale_delta <- NULL
+            tune_block$scale_delta <- NULL
+            prior_block$scale_delta <- NULL
+            if(!length(tune_block)) tune_block <- NULL
+        }
         if(!is.null(start_block)){
             extra_start_names <- setdiff(names(start_block), required_names)
             if(length(extra_start_names))
@@ -1222,7 +1228,79 @@ stLMM <- function(formula, data = parent.frame(),
             stop("error: starting$size and tuning$size require priors$size; use size for a fixed value")
     }
 
+    iid_design <- build_iid_design(iid_info, data, n)
+    Z <- iid_design$Z
+    q <- ncol(Z)
+
+    ####################################################
+    ## Explicit iid random-effect structure
+    ####################################################
+
+    re_names   <- iid_design$re_names
+    re_control_names <- vapply(iid_design$terms, function(term)
+        if(is.null(term$formula_name)) term$name else term$formula_name, character(1))
+    re_nlevels <- iid_design$re_nlevels
+    re_ncoef   <- iid_design$re_ncoef
+    re.q       <- iid_design$re.q
+    re_block_id <- iid_design$re_block_id
+
+    n_re <- length(re_names)
+
+    if(length(re_block_id) != q)
+        stop("error: internal re_block_id length mismatch")
+
     residual_model <- list(type = "global_tau", label = "tau_sq")
+    proc_specs <- lapply(proc_info$process_terms, function(term) term$scale_by)
+    names(proc_specs) <- vapply(proc_info$process_terms, `[[`, character(1), "name")
+    iid_specs <- stats::setNames(lapply(iid_info$terms, function(term) term$scale_by), iid_info$iid_names)
+    specs <- Filter(Negate(is.null), c(list(resid = residual$scale_by), proc_specs, iid_specs))
+    power_cfg <- list(start = starting, tune = tuning, prior = priors)
+    for(term in c(proc_info$process_terms, iid_info$terms)){
+        if(is.null(term$scale_by)) next
+        for(kind in names(power_cfg)){
+            block <- get_term_block(power_cfg[[kind]], term)
+            block <- normalize_param_block(block, paste0(kind, "$", term$name))
+            power_cfg[[kind]][[term$name]] <- block
+        }
+    }
+    controls <- power_controls(specs, power_cfg)
+    # IID covariance controls continue to see only their own parameters.
+    without_iid_powers <- function(cfg){
+        for(owner in intersect(names(cfg), names(Filter(Negate(is.null), iid_specs)))){
+            block <- normalize_param_block(cfg[[owner]], owner)
+            block$scale_delta <- NULL
+            cfg[[owner]] <- if(length(block)) block
+        }
+        cfg
+    }
+    starting <- without_iid_powers(starting)
+    tuning <- without_iid_powers(tuning)
+    priors <- without_iid_powers(priors)
+    if(is_augmented_likelihood && length(specs))
+        stop("error: power_scale() currently requires a Gaussian likelihood")
+    bindings <- parameters <- list()
+    for(owner in names(specs)){
+        ctrl <- controls[[owner]]
+        binding <- build_power_binding(specs[[owner]], owner, data, n, observed_index,
+                                       ctrl$start, ctrl$prior, ctrl$tune, chains)
+        key <- binding$scale_by$parameter
+        if(!is.null(key)){
+            if(is.null(parameters[[key]])){
+                owner_index <- match(owner, names(proc_specs), nomatch = 0L)
+                if(owner %in% names(iid_specs)){
+                    blocks <- which(re_control_names == owner)
+                    owner_index <- if(length(blocks) == 1L) length(proc_specs) + blocks else -1L
+                }
+                parameters[[key]] <- list(start = ctrl$start %||% binding$delta_start,
+                    prior = binding$delta_prior, tune = binding$delta_tune,
+                    owner = owner_index)
+            } else {
+                parameters[[key]]$owner <- -1L
+            }
+            binding$power_index <- match(key, names(parameters))
+        }
+        bindings[[owner]] <- binding
+    }
     if(is_augmented_likelihood && !is.null(residual))
         stop("error: resid() is not used with family = \"", likelihood_family, "\"")
     if(!is.null(residual) && !identical(residual$type, "global_tau")){
@@ -1238,6 +1316,8 @@ stLMM <- function(formula, data = parent.frame(),
             stop("error: residual model must be created by resid()")
         if(residual$type == "global_tau"){
             residual_model <- list(type = "global_tau", label = residual$label %||% "tau_sq")
+        } else if(residual$type == "power_variance"){
+            residual_model <- c(list(type = residual$type, label = resid_info$residual_label), bindings$resid)
         } else if(residual$type == "fixed_variance"){
             residual_variance <- eval_residual_variance(
                 residual = residual,
@@ -1293,29 +1373,11 @@ stLMM <- function(formula, data = parent.frame(),
     }
     fixed_residual_variance <- identical(residual_model$type, "fixed_variance")
     sampled_residual_variance <- residual_model$type %in% c("group_ig_variance", "scaled_variance")
+    if(identical(residual_model$type, "global_tau") &&
+       any(vapply(list(starting, tuning, priors), function(x) !is.null(get_resid_control(x, "delta")), logical(1))))
+        stop("error: a residual delta requires scale_by = power_scale(x, reference)")
 
     p <- ncol(X)
-    iid_design <- build_iid_design(iid_info, data, n)
-    Z <- iid_design$Z
-    q <- ncol(Z)
-    
-    ####################################################
-    ## Explicit iid random-effect structure
-    ####################################################
-    
-    re_names   <- iid_design$re_names
-    re_control_names <- vapply(iid_design$terms, function(term)
-        if(is.null(term$formula_name)) term$name else term$formula_name, character(1))
-    re_nlevels <- iid_design$re_nlevels
-    re_ncoef   <- iid_design$re_ncoef
-    re.q       <- iid_design$re.q
-    re_block_id <- iid_design$re_block_id
-    
-    n_re <- length(re_names)
-    
-    if(length(re_block_id) != q)
-        stop("error: internal re_block_id length mismatch")
-
     ####################################################
     ## Structured process term naming and validation
     ####################################################
@@ -1343,6 +1405,15 @@ stLMM <- function(formula, data = parent.frame(),
     for(i in seq_along(terms)){
         if(!is.null(terms[[i]]$x) && anyNA(terms[[i]]$x))
             stop("error: SVC covariate ", terms[[i]]$coef_name, " contains missing values")
+        binding <- bindings[[terms[[i]]$name]]
+        if(!is.null(binding)){
+            terms[[i]]$scale_by <- binding$scale_by
+            terms[[i]]$power_index <- binding$power_index
+            terms[[i]]$power_multiplier <- binding$sd_multiplier
+            terms[[i]]$power_log_ratio <- binding$log_ratio
+            if(any(!is.finite(binding$log_ratio)) || any(!is.finite(binding$sd_multiplier) | binding$sd_multiplier <= 0))
+                stop("error: process scale requires finite positive covariates and multipliers for fitted rows")
+        }
     }
 
     beta_prior <- validate_beta_prior(
@@ -1419,6 +1490,7 @@ stLMM <- function(formula, data = parent.frame(),
         require_nonnegative_scalar(tau_sq_tune_control, "tau_sq", "tuning$resid")
     } else 0.2
 
+    scale_parameter <- residual_model$scale_by$parameter
     tau_sq_IG <- if(fixed_residual_variance || sampled_residual_variance) {
         c(1, 1)
     } else if(is_augmented_likelihood) {
@@ -1603,6 +1675,40 @@ stLMM <- function(formula, data = parent.frame(),
         terms[[i]]$n_node <- as.integer(terms[[i]]$n_node)
     }
 
+    # A shared exponent can be identified by any one of its components.
+    informative <- stats::setNames(rep(FALSE, length(parameters)), names(parameters))
+    for(owner in names(bindings)){
+        binding <- bindings[[owner]]
+        key <- binding$scale_by$parameter
+        if(is.null(key) || informative[[key]]) next
+        ratio <- binding$log_ratio_obs
+        if(owner %in% names(iid_specs)){
+            # Each parent or independent coefficient block has its own baseline.
+            for(i in which(re_control_names == owner)){
+                term <- iid_design$terms[[i]]
+                rows <- term$rows %||% seq_len(n)
+                active <- rowSums(abs(as.matrix(term$scale))) > 0 & !is.na(y[rows])
+                values <- binding$log_ratio[rows[active]]
+                step <- if(iid_is_covariance[i]) iid_covariance[[i]]$tuning else sigma_sq_re_tuning[i]
+                known <- iid_metropolis[i] && step == 0
+                if(length(unique(values)) > 1L || (known && any(values != 0)))
+                    informative[[key]] <- TRUE
+            }
+            next
+        }
+        if(owner == "resid"){
+            free_variance <- tau_sq_tuning > 0
+        } else {
+            term <- terms[[match(owner, names(proc_specs))]]
+            free_variance <- term$sigma_sq_tuning > 0
+            if(!is.null(term$x)) ratio <- ratio[term$x[observed_index] != 0]
+        }
+        informative[[key]] <- length(unique(ratio)) > 1L || (!free_variance && any(ratio != 0))
+    }
+    if(any(!informative))
+        stop("error: observed covariates do not identify the power at this reference: ",
+             paste(names(informative)[!informative], collapse = ", "))
+
     storage.mode(y) <- "double"
     storage.mode(X) <- "double"
     #Z = Z dgCMatrix
@@ -1630,6 +1736,29 @@ stLMM <- function(formula, data = parent.frame(),
     storage.mode(offset_obs) <- "double"
     storage.mode(X_obs) <- "double"
     Z_obs <- Z[observed_index, , drop = FALSE]
+    iid_power <- iid_power_obs <- list()
+    for(owner in intersect(names(bindings), names(iid_specs))){
+        binding <- bindings[[owner]]
+        columns <- which(re_control_names[re_block_id] == owner)
+        if(any(!is.finite(binding$log_ratio)) ||
+           any(!is.finite(binding$sd_multiplier) | binding$sd_multiplier <= 0))
+            stop("error: IID scale requires positive finite covariates and multipliers for all fitted rows")
+        iid_power[[owner]] <- list(name = owner, columns = columns, scale_by = binding$scale_by,
+                                   power_multiplier = binding$sd_multiplier, power_log_ratio = binding$log_ratio)
+        if(!is.null(binding$power_index)){
+            iid_power_obs[[owner]] <- list(columns = range(columns), index = binding$power_index,
+                                           ratio = binding$log_ratio_obs)
+        } else {
+            # A formula term occupies contiguous columns, including any parent blocks.
+            first <- Z_obs@p[min(columns)] + 1L
+            last <- Z_obs@p[max(columns) + 1L]
+            if(first <= last){
+                k <- seq.int(first, last)
+                Z_obs@x[k] <- Z_obs@x[k] * binding$sd_multiplier[observed_index[Z_obs@i[k] + 1L]]
+                if(any(!is.finite(Z_obs@x[k]))) stop("error: fixed IID power gives nonfinite loadings")
+            }
+        }
+    }
     terms_obs <- lapply(terms, subset_process_term_observed, observed_index = observed_index)
     for(i in seq_along(terms_obs)){
         terms_obs[[i]]$map <- as.integer(terms_obs[[i]]$map)
@@ -1672,6 +1801,7 @@ stLMM <- function(formula, data = parent.frame(),
                     status = "gibbs"
                 )
             )
+            re_term_description[[i]]$scale_by <- iid_power[[re_control_names[i]]]$scale_by
             if(!is.null(iid_term$formula_name))
                 re_term_description[[i]]$formula_term <- iid_term$formula_name
             if(!iid_is_covariance[i] && sigma_sq_re_prior[i, 1] != 0){
@@ -1779,6 +1909,7 @@ stLMM <- function(formula, data = parent.frame(),
                 name = terms[[i]]$name,
                 label = terms[[i]]$label,
                 type = type_i,
+                scale_by = terms[[i]]$scale_by,
                 graph_index = as.integer(terms[[i]]$graph_index),
                 cov_model = if(!is.null(terms[[i]]$cov_model)) terms[[i]]$cov_model else NA_character_,
                 is_svc = !is.null(terms[[i]]$x),
@@ -1913,6 +2044,7 @@ stLMM <- function(formula, data = parent.frame(),
         tau_sq_IG = as.double(tau_sq_IG),
         tau_sq_prior = as.double(tau_sq_prior),
         residual_model = residual_model,
+        power_parameters = parameters,
         
         ## random effects
         sigma_sq_re_starting = as.double(sigma_sq_re_starting),
@@ -1923,6 +2055,8 @@ stLMM <- function(formula, data = parent.frame(),
         collapse_iid = collapse_iid,
         defer_iid_recovery = collapse_iid && !is_augmented_likelihood,
         iid_covariance = iid_covariance,
+        iid_power = iid_power,
+        iid_power_obs = iid_power_obs,
         re = list(
             q = as.integer(re.q),
             block_id = as.integer(re_block_id)
@@ -1973,6 +2107,11 @@ stLMM <- function(formula, data = parent.frame(),
         
     )
     
+    if(!is.null(residual_model$scale_by)){
+        scale_by <- residual_model$scale_by
+        scale_by$fixed <- residual_model[["delta"]]
+        backend$term_description_meta$global$residual$scale_by <- scale_by
+    }
     if(estimate_size){
         backend$nb_size_control <- list(
             prior = nb_size_prior, tuning = as.double(size_tuning),
@@ -2030,6 +2169,12 @@ stLMM <- function(formula, data = parent.frame(),
                 b$tau_sq_starting <- chain_value(tau_sq_start_control, chain, chains, "tau_sq", positive = TRUE)
             else if(chains > 1L)
                 b$tau_sq_starting <- log_jitter(tau_sq_starting, chain_control$dispersion)
+        }
+
+        for(key in names(parameters)){
+            b$power_parameters[[key]]$start <- chain_value(parameters[[key]]$start, chain, chains, key)
+            if(identical(key, scale_parameter))
+                b$residual_model$delta_start <- b$power_parameters[[key]]$start
         }
 
         if(n_re){
@@ -2189,6 +2334,11 @@ stLMM <- function(formula, data = parent.frame(),
             theta = if(is.matrix(out$theta_samples) && ncol(out$theta_samples) > 0L) out$theta_samples else NULL
         )
 
+        if(length(parameters)){
+            colnames(out$scale_samples) <- names(parameters)
+            out$samples$scale <- out$scale_samples
+            out$scale_samples <- NULL
+        }
         if(estimate_size){
             out$samples$size <- matrix(out$size_samples, ncol = 1L,
                                        dimnames = list(NULL, "size"))

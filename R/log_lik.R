@@ -147,8 +147,7 @@ pointwise_log_lik_from_eta <- function(object, eta, draw_index){
       ncol = n_obs
     )
   } else if(identical(family, "gaussian")) {
-    sd <- fitted_residual_sd_samples(object, draw_index)
-    sd_obs <- sd[, obs, drop = FALSE]
+    sd_obs <- fitted_residual_sd_samples(object, draw_index, obs)
     out <- matrix(
       stats::dnorm(as.vector(y_mat),
                    mean = as.vector(eta_obs),
@@ -165,7 +164,7 @@ pointwise_log_lik_from_eta <- function(object, eta, draw_index){
   out
 }
 
-fitted_residual_sd_samples <- function(object, draw_index){
+fitted_residual_sd_samples <- function(object, draw_index, rows = seq_len(object$backend$n)){
 
   n <- as.integer(object$backend$n)
   sd <- prediction_residual_sd_samples(
@@ -173,7 +172,8 @@ fitted_residual_sd_samples <- function(object, draw_index){
     newdata = NULL,
     n0 = n,
     draw_index = draw_index,
-    where = "WAIC"
+    where = "WAIC",
+    rows = rows
   )
 
   if(!is.null(sd))
@@ -185,5 +185,5 @@ fitted_residual_sd_samples <- function(object, draw_index){
   if(anyNA(tau_sq) || any(!is.finite(tau_sq)) || any(tau_sq <= 0))
     stop("error: tau_sq samples must be finite and positive for WAIC")
 
-  matrix(rep(sqrt(tau_sq), n), nrow = length(draw_index), ncol = n)
+  matrix(sqrt(tau_sq), nrow = length(draw_index), ncol = length(rows))
 }

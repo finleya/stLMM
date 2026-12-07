@@ -1046,6 +1046,27 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
       s->tauTune = 0.0;
   }
 
+  SEXP powers = getListElement(backend_r, "power_parameters");
+  s->residPower = -1;
+  s->nPower = LENGTH(powers);
+  s->powers = (SamplerState::PowerControl*)R_alloc(s->nPower, sizeof(SamplerState::PowerControl));
+  s->powerDelta = (double*)R_alloc(s->nPower, sizeof(double));
+  for(int k = 0; k < s->nPower; k++){
+    SEXP entry = VECTOR_ELT(powers, k);
+    SEXP prior = getListElement(entry, "prior");
+    if(TYPEOF(prior) != REALSXP || LENGTH(prior) != 2)
+      Rf_error("invalid power prior");
+    auto &control = s->powers[k];
+    control.name = CHAR(STRING_ELT(Rf_getAttrib(powers, R_NamesSymbol), k));
+    control.mean = REAL(prior)[0];
+    control.sd = REAL(prior)[1];
+    control.owner = as_int_scalar(getListElement(entry, "owner"), "scale owner");
+    control.tune = as_real_scalar_strict(getListElement(entry, "tune"), "scale tuning");
+    s->powerDelta[k] = as_real_scalar_strict(getListElement(entry, "start"), "scale starting value");
+    if(!R_FINITE(control.mean) || !R_FINITE(control.sd) || control.sd <= 0 ||
+       !R_FINITE(control.tune) || control.tune <= 0 || !R_FINITE(s->powerDelta[k]))
+      Rf_error("invalid power controls");
+  }
   s->residualModel = 0;
   s->obsPrecisionFixed = NULL;
   s->nResidualGroup = 0;
@@ -1071,6 +1092,19 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
         typeName = as_char_scalar(type_r, "backend$residual_model$type");
         if(std::strcmp(typeName, "global_tau") == 0){
           s->residualModel = 0;
+        } else if(std::strcmp(typeName, "power_variance") == 0 &&
+                  getListElement(residual_r, "log_ratio_obs") != R_NilValue){
+          SEXP ratio = getListElement(residual_r, "log_ratio_obs");
+          s->residPower = as_int_scalar(getListElement(residual_r, "power_index"), "residual power index") - 1;
+          if(TYPEOF(ratio) != REALSXP || LENGTH(ratio) != s->n ||
+             s->residPower < 0 || s->residPower >= s->nPower)
+            Rf_error("invalid residual scale binding");
+          s->powerLogRatio = REAL(ratio);
+        } else if(std::strcmp(typeName, "power_variance") == 0){
+          prec_r = getListElement(residual_r, "relative_precision_obs");
+          if(TYPEOF(prec_r) != REALSXP || LENGTH(prec_r) != s->n)
+            Rf_error("backend$residual_model$relative_precision_obs malformed");
+          s->obsPrecisionFixed = REAL(prec_r);
         } else if(std::strcmp(typeName, "fixed_variance") == 0){
           prec_r = getListElement(residual_r, "obs_precision_obs");
           if(TYPEOF(prec_r) != REALSXP || LENGTH(prec_r) != s->n)
@@ -1200,6 +1234,8 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
   }
 
   s->obsPrecision = (double*)R_alloc(s->n > 0 ? s->n : 1, sizeof(double));
+  if(s->powerLogRatio && !fill_power_precision(s, s->tauSq, s->powerDelta[s->residPower], s->obsPrecision))
+    Rf_error("starting residual power and variance give invalid observation precision");
   if(s->likelihoodFamily == LIKELIHOOD_BINOMIAL){
     for(i = 0; i < s->n; i++)
       s->obsPrecision[i] = 0.25 * (double)s->nTrial[i];
@@ -1483,9 +1519,47 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
   
   for(i = 0; i < s->nTerms; i++){
     init_term_state_from_backend(s->terms + i, s->graphs, s->nGraphs, VECTOR_ELT(terms_r, i), s->n);
+    TermState *term = s->terms + i;
+    SEXP ratio = getListElement(VECTOR_ELT(terms_r, i), "power_log_ratio");
+    if(ratio != R_NilValue){
+      term->powerIndex = as_int_scalar(getListElement(VECTOR_ELT(terms_r, i), "power_index"), "term power index") - 1;
+      if(TYPEOF(ratio) != REALSXP || LENGTH(ratio) != s->n ||
+         term->powerIndex < 0 || term->powerIndex >= s->nPower)
+        Rf_error("invalid process scale binding");
+      term->powerRatio = REAL(ratio);
+      if(!fill_process_scale(term, s->powerDelta[term->powerIndex], term->scale))
+        Rf_error("invalid starting process scale");
+    }
     s->terms[i].wOffset = s->qLatTotal;
     s->qLatTotal += s->terms[i].qLat;
     s->nThetaTotal += s->terms[i].thetaDim;
+  }
+
+  SEXP iidPower = getListElement(backend_r, "iid_power_obs");
+  s->nIidPower = LENGTH(iidPower);
+  if(s->nIidPower){
+    s->iidPowers = (SamplerState::IidPower*)R_alloc(s->nIidPower, sizeof(SamplerState::IidPower));
+    for(int b = 0; b < s->nIidPower; b++){
+      auto &binding = s->iidPowers[b];
+      SEXP entry = VECTOR_ELT(iidPower, b);
+      SEXP columns = getListElement(entry, "columns");
+      SEXP ratio = getListElement(entry, "ratio");
+      binding.index = as_int_scalar(getListElement(entry, "index"), "IID power index") - 1;
+      if(TYPEOF(columns) != INTSXP || LENGTH(columns) != 2 || INTEGER(columns)[0] < 1 ||
+         INTEGER(columns)[1] < INTEGER(columns)[0] || INTEGER(columns)[1] > s->q ||
+         TYPEOF(ratio) != REALSXP || LENGTH(ratio) != s->n ||
+         binding.index < 0 || binding.index >= s->nPower)
+        Rf_error("invalid IID power binding");
+      binding.begin = s->Zp[INTEGER(columns)[0] - 1];
+      binding.end = s->Zp[INTEGER(columns)[1]];
+      binding.ratio = REAL(ratio);
+    }
+    s->iidAmplitude = (double*)R_alloc(s->n, sizeof(double));
+    s->baseZx = s->Zx;
+    s->Zx = (double*)R_alloc(s->Z_nnz, sizeof(double));
+    std::copy(s->baseZx, s->baseZx + s->Z_nnz, s->Zx);
+    if(!fill_iid_power(s, s->powerDelta, s->Zx))
+      Rf_error("invalid starting IID scale");
   }
 
   s->qLatSystem = s->qLatTotal;
@@ -1698,8 +1772,18 @@ static int raw_metropolis_block_id(SamplerState *s, CovProposalState *p, int par
   if(s->metropolisBlocking == 0)
     return 0;
 
+  if(type == COV_POWER){
+    const int owner = s->powers[term].owner;
+    if(owner < 0 && s->metropolisBlocking == 1)
+      return 1 + s->nTerms + s->nRE + term;
+    if(owner > 0 || (owner < 0 && term != s->residPower)){
+      type = 1;  // a process amplitude in variance-based partitions
+      term = owner - 1;
+    }
+  }
+
   if(s->metropolisBlocking == 1){
-    if(type == 0 || type == 3)
+    if(type == 0 || type == 3 || type == COV_POWER)
       return 0;
     if(type == 4 || type == 5)
       return s->nTerms + term + 1;
@@ -1707,7 +1791,7 @@ static int raw_metropolis_block_id(SamplerState *s, CovProposalState *p, int par
   }
 
   if(s->metropolisBlocking == 2){
-    if(type == 0 || type == 3)
+    if(type == 0 || type == 3 || type == COV_POWER)
       return 0;
     return 1;
   }
@@ -1719,7 +1803,7 @@ static int raw_metropolis_block_id(SamplerState *s, CovProposalState *p, int par
   }
 
   if(s->metropolisBlocking == 4){
-    if(type == 0 || type == 3)
+    if(type == 0 || type == 3 || type == COV_POWER)
       return 0;
     if(type == 1 || type == 4 || type == 5)
       return 1;
@@ -1740,7 +1824,8 @@ static void assign_cov_proposal_blocks(SamplerState *s, CovProposalState *p)
     return;
   }
 
-  nRaw = s->metropolisBlocking == 5 ? p->dim : s->nTerms + (s->iidMetropolis ? s->nRE : 0) + 3;
+  nRaw = s->metropolisBlocking == 5 ? p->dim : s->nTerms + s->nRE + 3;
+  if(s->metropolisBlocking == 1) nRaw += s->nPower;
   rawToBlock = (int*)R_alloc(nRaw, sizeof(int));
   blockDim = (int*)R_alloc(nRaw, sizeof(int));
   blockPos = (int*)R_alloc(nRaw, sizeof(int));
@@ -1792,8 +1877,16 @@ static void assign_cov_proposal_blocks(SamplerState *s, CovProposalState *p)
 
   for(b = 0; b < p->nBlocks; b++){
     CovProposalBlock *blk = p->blocks + b;
+    blk->conditionalIidPowerOnly = !s->collapseIid && s->nIidPower;
     for(i = 0; i < blk->dim; i++){
       int gi = blk->paramIndex[i];
+      if(blk->conditionalIidPowerOnly){
+        const int k = p->paramTerm[gi];
+        blk->conditionalIidPowerOnly = p->paramType[gi] == COV_POWER && k != s->residPower;
+        for(int t = 0; t < s->nTerms && blk->conditionalIidPowerOnly; t++)
+          if(s->terms[t].powerRatio && s->terms[t].powerIndex == k)
+            blk->conditionalIidPowerOnly = false;
+      }
       for(j = 0; j < blk->dim; j++){
         int gj = blk->paramIndex[j];
         blk->Sigma0[i + blk->dim * j] = p->Sigma0[gi + p->dim * gj];
@@ -1822,7 +1915,21 @@ void init_cov_proposal_state(SamplerState *s)
   if(s->iidMetropolis)
     init_iid_covariance_proposal(s, p);
 
-  p->dim = 0;
+  p->dim = s->nPower;
+  if(s->nPower){
+    p->powerDelta = (double*)R_alloc(s->nPower, sizeof(double));
+    p->powerScale = (double**)R_alloc(s->nTerms, sizeof(double*));
+    for(t = 0; t < s->nTerms; t++)
+      if(s->terms[t].powerRatio)
+        p->powerScale[t] = (double*)R_alloc(s->n, sizeof(double));
+  }
+  if(s->nIidPower){
+    p->powerZ = (double*)R_alloc(s->Z_nnz, sizeof(double));
+    std::copy(s->Zx, s->Zx + s->Z_nnz, p->powerZ);
+  }
+  if(s->powerLogRatio){
+    p->powerPrecision = (double*)R_alloc(s->n, sizeof(double));
+  }
   if(s->residualModel == 0 && s->tauTune > 0.0)
     p->dim++;
   if(s->residualModel == 2 || s->residualModel == 3){
@@ -1926,6 +2033,13 @@ void init_cov_proposal_state(SamplerState *s)
     k++;
   }
 
+  for(j = 0; j < s->nPower; j++){
+    p->Sigma0[k + p->dim * k] = s->powers[j].tune * s->powers[j].tune;
+    p->paramType[k] = COV_POWER;
+    p->paramTerm[k] = j;
+    p->paramTheta[k] = -1;
+    k++;
+  }
   if(s->residualModel == 2 || s->residualModel == 3){
     for(j = 0; j < s->nResidualGroup; j++){
       p->residualVariance[j] = s->residualVariance[j];

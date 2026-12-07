@@ -118,6 +118,28 @@ parents and uses the corresponding parent's posterior covariance. New parent
 levels are not supported, even with \code{allow_new_levels = TRUE}.
 }
 
+\section{Power-scaled IID terms}{
+In a Gaussian model, \code{iid(plot, ~ 1 + z, scale_by = power_scale(x, reference = 10))}
+gives the contribution \eqn{(x_i/10)^\delta (b_{0j} + z_i b_{1j})} for a row
+in plot \eqn{j}. At \code{x = 10}, the intercept and slope have the covariance
+specified by the IID term. The same multiplier applies to every coefficient in
+that formula. Scalar intercepts, external slopes, independent coefficients,
+and \code{by} terms support this argument. For example,
+\code{iid(plot, by = stand, scale_by = power_scale(x, 10))}
+has a separate baseline plot variance in each stand and one common exponent.
+When estimating all baseline variances, variation in \code{x} within at least
+one informative block is needed to identify a private exponent.
+
+Use \code{priors$iid_1$scale_delta} for a normal prior or
+\code{starting$iid_1$scale_delta = fixed(value)} for a known exponent.
+A private draw appears in \code{fit$samples$scale[, "iid_1_scale_delta"]}.
+Use the same \code{share} name, column and reference to tie powers across
+IID terms, structured processes or the Gaussian residual. Include the
+scale covariate for fitted rows and in \code{newdata}. Prediction for a new
+plot samples one coefficient vector per draw and applies the multiplier at
+each prediction row.
+}
+
 \section{Structured latent process terms}{
 \code{ar1(index)} adds a one-dimensional AR1 latent process over the sorted
 unique values of \code{index}. Repeated observations at the same index share a
@@ -229,6 +251,33 @@ save in-chain process draws by default as
 \code{save_process = list(start = 1, thin = 1)}. Polya-Gamma models use these
 draws for logit/count augmentation, probit models use them for Albert-Chib
 latent-normal augmentation, and \code{\link{recover}} selects from those draws.
+}
+
+\section{Covariate-dependent process amplitude}{
+In Gaussian models, \code{gp()}, \code{nngp()}, \code{ar1()}, \code{car()},
+\code{dagar()}, \code{car_time()} and \code{dagar_time()} accept
+\code{scale_by = power_scale(x, reference = x0)}. At row \eqn{i} the
+contribution of the process is multiplied by \eqn{(x_i/x_0)^\delta}.
+The multiplier is one at the reference, including for a varying coefficient
+whose signed loading also multiplies the process. Repeated observations can
+have different amplitudes at the same latent node. The latent correlation
+and graph are those of the chosen process.
+
+Supply a scalar normal prior, for example
+\code{priors = list(gp_1 = list(scale_delta = normal(0, 0.5)))} along with
+the other process priors. Use \code{starting$gp_1$scale_delta = fixed(value)}
+for a known exponent. A private GP exponent appears in \code{fit$samples$scale}
+as \code{gp_1_scale_delta}. In Gneiting covariance models, \code{delta}
+controls the covariance function and \code{scale_delta} controls amplitude.
+
+To tie a GP and residual exponent, construct
+\code{sc <- power_scale(distance, reference = 10, share = "river")} and use
+\code{gp(s, scale_by = sc) + resid(scale_by = sc)} in the formula. Give
+\code{priors$scale$river$delta} one normal prior. Both terms use the same
+\code{shared_river_delta} draw and retain their own baseline variances.
+New prediction rows require positive finite values of the process scale
+covariate. Recovered latent draws and \code{predict(..., return_w_samples = TRUE)}
+report the underlying process. Fitted and predicted means include the multiplier.
 }
 
 \section{Covariance functions}{

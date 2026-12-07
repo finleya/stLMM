@@ -118,7 +118,11 @@ acceptance interval is \code{c(0.15, 0.45)} for block updates and
 covariance, residual variance, and estimated negative-binomial size parameters.
 The default \code{list(blocking = "joint")} keeps active covariance and
 residual variance parameters in one adaptive covariance block. Estimated size
-always has its own scalar block. Built-in alternatives are \code{"by_term"},
+always has its own scalar block. Estimated power exponents join the default
+joint block. Under \code{"by_term"}, a private exponent joins its component's
+block. An exponent spanning several covariance blocks has one proposal block
+of its own, including when an IID formula spans multiple parent or coefficient blocks.
+Built-in alternatives are \code{"by_term"},
 \code{"residual_process"}, \code{"variance_theta"},
 \code{"process_variance"}, and \code{"scalar"}. A single string such as
 \code{metropolis = "by_term"} is also accepted. A list may also contain
@@ -179,7 +183,11 @@ entries such as \code{beta_samples}, \code{tau_sq_samples},
 \code{iid_sigma_sq_samples} (scalar and independent coefficient-formula iid variances), and
 \code{iid_covariance_samples} (unstructured coefficient-formula terms), and
 through the active-component list \code{samples}. Empty sample blocks for absent
-model components are \code{NULL}. Covariance Metropolis diagnostics are
+model components are \code{NULL}. Estimated scale exponents appear in
+\code{samples$scale}, with one column per parameter. For a Gaussian residual
+power the private column is \code{resid_delta}. A process uses a name such as
+\code{gp_1_scale_delta}. A named shared power has a single column such as
+\code{shared_river_delta}. Covariance Metropolis diagnostics are
 returned as \code{covariance_acceptance} and \code{adaptive_metropolis}. The
 default is one global covariance block; optional blocking and scalar-update
 diagnostics are stored in \code{adaptive_metropolis$blocks}. The object also
@@ -355,6 +363,13 @@ y ~ x + offset(log_exposure) + car(area, graph = g)
 ## fixed direct-estimate sampling variances
 y ~ x + resid(model = "fixed", variance = vhat)
 
+## residual SD inversely proportional to the square root of duration
+y ~ x + resid(scale_by = power_scale(duration, reference = 10))
+starting = list(resid = list(delta = fixed(-0.5)))
+
+## estimate the signed exponent
+priors = list(resid = list(delta = normal(0, 0.5), tau_sq = half_t(3, 1)))
+
 ## sampled group-specific residual variances
 y ~ x + resid(model = "group", group = area)
 priors = list(resid = list(tau_sq = half_t(df = 3, scale = 1)))
@@ -464,9 +479,9 @@ Augmented non-Gaussian models use paired in-chain IID and process draws on the
 \item \strong{Priors and parameter transforms.}
 Process terms require priors for parameters that are sampled. The Gaussian
 likelihood defaults to a flat fixed effect prior, while augmented non-Gaussian likelihoods
-default to \code{normal(mean = 0, sd = 10)} for fixed effects. The
-\code{flat()} and \code{normal()} constructors are accepted only for
-\code{priors$beta}. Variance parameters are positive. The
+default to \code{normal(mean = 0, sd = 10)} for fixed effects. Use
+\code{flat()} for fixed effects under \code{priors$beta}. Each estimated
+\code{\link{power_scale}} exponent takes a scalar \code{normal(mean, sd)} prior. Variance parameters are positive. The
 \code{half_normal()} and \code{half_t()} variance-prior constructors are
 specified on the corresponding standard deviation scale and transformed
 internally to the variance scale. Covariance theta parameters use a

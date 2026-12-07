@@ -97,12 +97,12 @@ parse_iid_coefficients <- function(iid_part, lbl){
   args <- as.list(str2lang(iid_part))[-1L]
   nms <- names(args)
   if(is.null(nms)) nms <- rep("", length(args))
-  allowed <- c("group", "coefficients", "cov_model", "by")
+  allowed <- c("group", "coefficients", "cov_model", "by", "scale_by")
   if(length(args) > length(allowed))
-    stop("error: iid() accepts group, coefficients, cov_model, and by")
+    stop("error: iid() accepts group, coefficients, cov_model, by, and scale_by")
   named <- nms[nzchar(nms)]
   if(anyDuplicated(named) || any(!named %in% allowed))
-    stop("error: iid() accepts group, coefficients, cov_model, and by without duplicate arguments")
+    stop("error: iid() accepts group, coefficients, cov_model, by, and scale_by without duplicate arguments")
   positional <- which(!nzchar(nms))
   nms[positional] <- setdiff(allowed, named)[seq_along(positional)]
   names(args) <- nms
@@ -116,11 +116,11 @@ parse_iid_coefficients <- function(iid_part, lbl){
     by_name <- validate_iid_variable_name(as.character(args$by), "iid() by variable")
   }
   f <- args$coefficients
-  if(is.null(f) && !is.null(by_name)){
+  if(is.null(f) && (!is.null(by_name) || "scale_by" %in% names(args))){
     if(!is.null(args$cov_model))
       stop("error: iid() cov_model requires a coefficient formula")
     return(list(label = lbl, group_name = group, coef_name = NULL,
-                coefficient = "(Intercept)", by_name = by_name))
+                coefficient = "(Intercept)", by_name = by_name, scale_expr = args$scale_by))
   }
   if(!is.call(f) || !identical(f[[1L]], as.name("~")) || length(f) != 2L)
     stop("error: iid() coefficients must be a one-sided formula, e.g. ~ 1 + x")
@@ -143,6 +143,7 @@ parse_iid_coefficients <- function(iid_part, lbl){
     stop('error: iid() cov_model must be "unstructured" or "independent"')
   out <- list(label = lbl, group_name = group, coef_name = vars,
               coefficient = coefficients, cov_model = cov_model)
+  out$scale_expr <- args$scale_by
   if(!is.null(by_name)) out$by_name <- by_name
   out
 }
@@ -172,6 +173,10 @@ build_iid_components <- function(formula, data){
   iid_names <- default_iid_names(specs)
 
   for(i in seq_along(specs)){
+    if(!is.null(specs[[i]]$scale_expr)){
+      specs[[i]]$scale_by <- eval_term_power(specs[[i]]$scale_expr, environment(formula))
+      specs[[i]]$scale_expr <- NULL
+    }
     specs[[i]]$name <- iid_names[i]
     specs[[i]]$term_id <- paste0("iid", i)
   }
@@ -369,4 +374,24 @@ build_iid_design <- function(iid_info, data, n_obs){
     re_block_id = rep.int(seq_along(terms), re.q),
     terms = terms
   )
+}
+
+# Z and alpha are on the reference scale. Multiply each formula's entire
+# contribution by its row loading after selecting the original iterations.
+iid_mean_draws <- function(object, Z, draw_index, newdata = NULL){
+  alpha <- object$alpha_samples[iid_sample_rows(object, draw_index), , drop = FALSE]
+  powers <- object$backend$iid_power
+  if(!length(powers)) return(as.matrix(alpha %*% Matrix::t(Z)))
+  scaled <- unlist(lapply(powers, `[[`, "columns"), use.names = FALSE)
+  cols <- setdiff(seq_len(ncol(Z)), scaled)
+  mu <- matrix(0, nrow(alpha), nrow(Z))
+  if(length(cols))
+    mu <- as.matrix(alpha[, cols, drop = FALSE] %*% Matrix::t(Z[, cols, drop = FALSE]))
+  for(term in powers){
+    cols <- term$columns
+    effect <- as.matrix(alpha[, cols, drop = FALSE] %*% Matrix::t(Z[, cols, drop = FALSE]))
+    power <- term_power_draws(term, object, draw_index, newdata, nrow(Z))
+    mu <- mu + if(is.matrix(power)) effect * power else sweep(effect, 2L, power, `*`)
+  }
+  mu
 }

@@ -109,6 +109,10 @@ subset_process_term_observed <- function(term, observed_index){
   out$map <- as.integer(term$map[observed_index])
   if(!is.null(term$x))
     out$x <- as.numeric(term$x[observed_index])
+  if(!is.null(term$power_multiplier))
+    out$x <- (out$x %||% 1) * term$power_multiplier[observed_index]
+  if(!is.null(term$power_log_ratio))
+    out$power_log_ratio <- term$power_log_ratio[observed_index]
 
   obs_info <- build_obs_index_with_n_node(out$map, term$n_node)
   out$n_obs <- as.integer(length(out$map))

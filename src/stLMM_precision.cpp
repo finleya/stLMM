@@ -1129,10 +1129,38 @@ void assemble_dagar_time_block_into_M(SamplerState *s, TermState *term, GraphSta
     Rf_error("internal error: dagar_time assembly length mismatch");
 }
 
+bool fill_process_scale(const TermState *term, double delta, double *value)
+{
+  for(int i = 0; i < term->nObs; i++){
+    double multiplier = std::exp(delta * term->powerRatio[i]);
+    value[i] = (term->x ? term->x[i] : 1.0) * multiplier;
+    if(!R_FINITE(value[i]) || !(multiplier > 0.0))
+      return false;
+  }
+  return true;
+}
+
+bool fill_power_precision(const SamplerState *s, double tauSq, double delta, double *precision)
+{
+  if(!R_FINITE(tauSq) || tauSq <= 0.0 || !R_FINITE(delta))
+    return false;
+  const double intercept = -std::log(tauSq);
+  for(int i = 0; i < s->n; i++){
+    precision[i] = std::exp(intercept - 2.0 * (delta * s->powerLogRatio[i]));
+    if(!R_FINITE(precision[i]) || precision[i] <= 0.0)
+      return false;
+  }
+  return true;
+}
+
 void refresh_observation_precision(SamplerState *s)
 {
   int i;
   double tauInv;
+
+  // Estimated powers bind the precision vector for the active draw or proposal.
+  if(s->powerLogRatio != NULL)
+    return;
 
   if(is_pg_likelihood(s)){
     /*
@@ -1185,6 +1213,12 @@ void refresh_observation_precision(SamplerState *s)
   }
 
   tauInv = 1.0 / s->tauSq;
+  if(s->obsPrecisionFixed != NULL){
+    // Fixed relative precisions multiply the precision at the reference.
+    for(i = 0; i < s->n; i++)
+      s->obsPrecision[i] = tauInv * s->obsPrecisionFixed[i];
+    return;
+  }
   for(i = 0; i < s->n; i++)
     s->obsPrecision[i] = tauInv;
 }

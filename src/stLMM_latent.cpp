@@ -21,6 +21,7 @@ void init_joint_iid_mapping(SamplerState *s)
   s->Hj = (int*)R_alloc(nnz > 0 ? nnz : 1, sizeof(int));
   s->Hx = (double*)R_alloc(nnz > 0 ? nnz : 1, sizeof(double));
   next = (int*)R_alloc(s->n, sizeof(int));
+  if(s->nIidPower) s->zToH = (int*)R_alloc(s->Z_nnz, sizeof(int));
 
   for(i = 0; i <= s->n; i++)
     s->Hp[i] = 0;
@@ -41,10 +42,43 @@ void init_joint_iid_mapping(SamplerState *s)
       pos = next[s->Zi[i]]++;
       s->Hj[pos] = s->qLatTotal + j;
       s->Hx[pos] = s->Zx[i];
+      if(s->zToH) s->zToH[i] = pos;
     }
   }
   s->latentSolveRhs = (double*)R_alloc(s->qLatSystem, sizeof(double));
   s->latentNoiseZ = (double*)R_alloc(s->qLatSystem, sizeof(double));
+}
+
+bool fill_iid_power(SamplerState *s, const double *delta, double *values)
+{
+  for(int b = 0; b < s->nIidPower; b++){
+    const auto &binding = s->iidPowers[b];
+    for(int i = 0; i < s->n; i++){
+      const double m = std::exp(delta[binding.index] * binding.ratio[i]);
+      if(!R_FINITE(m) || m <= 0.0) return false;
+      s->iidAmplitude[i] = m;
+    }
+    for(int k = binding.begin; k < binding.end; k++){
+      values[k] = s->baseZx[k] * s->iidAmplitude[s->Zi[k]];
+      if(!R_FINITE(values[k])) return false;
+    }
+  }
+  return true;
+}
+
+void refresh_joint_iid_scale(SamplerState *s)
+{
+  if(!s->zToH) return;
+  for(int b = 0; b < s->nIidPower; b++)
+    for(int k = s->iidPowers[b].begin; k < s->iidPowers[b].end; k++)
+      s->Hx[s->zToH[k]] = s->Zx[k];
+}
+
+void refresh_joint_term_scale(SamplerState *s, int t)
+{
+  if(s->collapseIid)
+    for(int i = 0; i < s->n; i++)
+      s->Hx[s->Hp[i] + t] = s->terms[t].scale[i];
 }
 
 void append_joint_iid_pattern(PatternCol *cols, SamplerState *s)

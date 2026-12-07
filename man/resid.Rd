@@ -1,12 +1,15 @@
 \name{resid}
 \alias{resid}
+\alias{power_scale}
 \title{Residual variance formula term}
 \usage{
 resid(model = c("tau_sq", "constant", "fixed", "group", "scaled"), group,
   variance, vhat, n = NULL, prior = c("default", "ig", "shannon"),
   method, shape = 4, center = c("mean", "mode"), shrinkage = 10,
   kappa_log_prior = c(mean = 0, sd = 1), tau0_sq_log_prior = NULL,
-  starting = NULL, tuning = 0.1)
+  starting = NULL, tuning = 0.1, scale_by = NULL)
+
+power_scale(x, reference, share = NULL)
 }
 \arguments{
 \item{model}{Residual variance model. \code{"tau_sq"} and \code{"constant"}
@@ -15,6 +18,17 @@ row-specific variances. \code{"group"} estimates one residual variance per
 group. \code{"scaled"} estimates a low-dimensional scaling model for supplied
 row-specific variances.}
 \item{group}{Grouping variable for sampled group-specific residual variances.}
+\item{scale_by}{Optional \code{power_scale()} specification for the Gaussian
+\code{"tau_sq"} model.}
+\item{x}{Bare name of a numeric data column containing positive, finite
+values for rows that require a residual SD.}
+\item{reference}{Required positive, finite covariate value in the units of
+\code{x}. The residual variance at this value is \code{tau_sq}.}
+\item{share}{Optional name for one exponent used by multiple components. Components
+with the same name must specify the same covariate and reference. Supply its
+prior once, for example \code{priors = list(scale = list(river = list(delta = normal(0, 0.5))))}.
+Use the same location in \code{starting} or \code{tuning}. Omitting \code{share}
+gives each component its own exponent. See \link{stLMM-terms}.}
 \item{variance}{Numeric vector or expression evaluated in the model data giving
 one residual variance per row. This is used by \code{model = "fixed"},
 \code{model = "group"} with direct-estimate-informed priors, and
@@ -74,6 +88,25 @@ used with augmented non-Gaussian likelihoods such as
 \code{priors = list(resid = list(tau_sq = half_t(df, scale)))} to place a
 prior on this variance model.
 
+With \code{resid(scale_by = power_scale(x, reference))}, the residual SD
+is \eqn{\tau (x / x_{\rm ref})^\delta}. To estimate the exponent, supply
+\code{priors = list(resid = list(delta = normal(mean, sd)))}. A numeric
+\code{starting$resid$delta} initializes the chain. The default start is the
+prior mean. \code{tuning$resid$delta} sets the initial proposal SD on the
+exponent scale. To specify a known exponent use
+\code{starting = list(resid = list(delta = fixed(value)))}. The exponent can
+be positive, negative, or zero. Doubling \code{x} multiplies the SD by
+\eqn{2^\delta}. Choose a reference at which the baseline scale prior is
+meaningful. Response prediction uses the fitted reference and requires the
+covariate for the prediction rows. When estimating both the exponent and the
+baseline variance, the covariate must vary among observed responses. With a
+fixed baseline, at least one observed covariate must differ from the reference.
+For a private residual power the fitted object stores exponent draws in
+\code{fit$samples$scale[, "resid_delta"]}. A shared power appears once, under
+a name such as \code{shared_river_delta}.
+\code{fit$term_description$global$residual$scale_by} records the column name,
+reference, and either the parameter name or the fixed exponent.
+
 \code{resid(model = "fixed", variance = vhat)} uses observed-row precision
 \code{obs_precision_i = 1 / vhat_i}. When this model is used, \code{tau_sq} is
 not sampled. Prediction of new response draws with \code{y_samples = TRUE}
@@ -111,6 +144,10 @@ parameters are supplied with the \code{starting} argument inside
 \code{resid(...)}.
 }
 \value{
+\code{power_scale()} returns a scale specification containing the column name
+and reference for \code{resid()} or a structured process term. A named shared
+exponent is recorded in the specification.
+
 An object of class \code{stLMM_residual} that encodes the residual variance
 model selected by the formula term. The object is intended for use inside
 \code{\link{stLMM}} formulas and stores the residual model type plus the
@@ -123,6 +160,7 @@ vhat <- rep(c(0.2, 0.4, 0.6), each = 2)
 n_eff <- rep(c(10, 20, 30), each = 2)
 
 resid()
+resid(scale_by = power_scale(duration, reference = 10))
 resid(model = "fixed", variance = vhat)
 resid(model = "group", group = area)
 resid(model = "group", group = area, variance = vhat, prior = "ig", shape = 6)

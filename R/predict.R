@@ -38,7 +38,7 @@ stlmm_progress <- function(verbose, ...){
     message(...)
 }
 
-prediction_residual_sd <- function(object, newdata, n0, where){
+prediction_residual_sd <- function(object, newdata, n0, where, rows = seq_len(n0)){
   residual_model <- object$backend$residual_model
   if(is.null(residual_model) || identical(residual_model$type, "global_tau"))
     return(NULL)
@@ -68,18 +68,39 @@ prediction_residual_sd <- function(object, newdata, n0, where){
     )
   }
 
+  variance <- variance[rows]
   if(anyNA(variance) || any(!is.finite(variance)) || any(variance <= 0))
     stop("error: fixed residual variance must be finite and positive for ", where)
 
   sqrt(as.double(variance))
 }
 
-prediction_residual_sd_samples <- function(object, newdata, n0, draw_index, where){
+prediction_residual_sd_samples <- function(object, newdata, n0, draw_index, where,
+                                           rows = seq_len(n0)){
   residual_model <- object$backend$residual_model
   if(is.null(residual_model) || identical(residual_model$type, "global_tau"))
     return(NULL)
+  if(identical(residual_model$type, "power_variance")){
+    parameter <- residual_model$scale_by$parameter
+    if(!is.null(parameter)){
+      ratio <- if(is.null(newdata)) residual_model$log_ratio else
+        power_log_ratio(residual_model$scale_by, newdata, n0)
+      delta <- object$samples$scale[draw_index, parameter]
+      log_sd <- 0.5 * log(object$tau_sq_samples[draw_index]) + outer(delta, ratio[rows])
+      sd <- exp(log_sd)
+      if(any(!is.finite(sd) | sd <= 0))
+        stop("error: power_scale() gives a missing or invalid residual SD for ", where)
+      return(sd)
+    }
+    multiplier <- if(is.null(newdata)) residual_model$sd_multiplier else
+      exp(residual_model$delta * power_log_ratio(residual_model$scale_by, newdata, n0))
+    multiplier <- multiplier[rows]
+    if(any(!is.finite(multiplier) | multiplier <= 0))
+      stop("error: power_scale() requires a positive finite covariate and SD multiplier for ", where)
+    return(outer(sqrt(object$tau_sq_samples[draw_index]), multiplier))
+  }
   if(identical(residual_model$type, "fixed_variance")){
-    sd <- prediction_residual_sd(object, newdata, n0, where)
+    sd <- prediction_residual_sd(object, newdata, n0, where, rows)
     return(matrix(rep(sd, each = length(draw_index)), nrow = length(draw_index)))
   }
   if(identical(residual_model$type, "scaled_variance")){
@@ -109,6 +130,8 @@ prediction_residual_sd_samples <- function(object, newdata, n0, draw_index, wher
       }
     }
 
+    vhat <- vhat[rows]
+    weight <- weight[rows]
     params <- object$residual_variance_samples[draw_index, , drop = FALSE]
     if(ncol(params) == 1L){
       variance <- params[, 1L, drop = FALSE] %*% t(as.double(vhat))
@@ -140,6 +163,7 @@ prediction_residual_sd_samples <- function(object, newdata, n0, draw_index, wher
     if(length(group_index) != n0)
       stop("error: prediction residual group has incompatible length")
   }
+  group_index <- group_index[rows]
   if(anyNA(group_index))
     stop("error: prediction rows include residual groups not present in the fitted residual model")
 
@@ -401,8 +425,7 @@ predict.stLMM <- function(object,
 
   if(!is.null(object$alpha_samples) && ncol(object$alpha_samples) > 0L){
     stlmm_progress(verbose, "predict: adding grouped random effects")
-    alpha_draws <- object$alpha_samples[iid_sample_rows(object, draw_index), , drop = FALSE]
-    mu <- mu + as.matrix(alpha_draws %*% Matrix::t(Z0))
+    mu <- mu + iid_mean_draws(object, Z0, draw_index, newdata)
   }
   if(!is.null(newdata) && allow_new_levels)
     mu <- add_new_iid_prediction(mu, object, newdata, draw_index)
@@ -619,8 +642,7 @@ predict.stLMM_recovery <- function(object,
     stlmm_progress(verbose, "predict: adding grouped random effects")
     if(predict_timing)
       t0 <- proc.time()[["elapsed"]]
-    alpha_draws <- object$alpha_samples[iid_sample_rows(object, draw_index), , drop = FALSE]
-    mu <- mu + as.matrix(alpha_draws %*% Matrix::t(Z0))
+    mu <- mu + iid_mean_draws(object, Z0, draw_index, newdata)
     if(predict_timing)
       message("predict timing: random-effect assembly = ", round(proc.time()[["elapsed"]] - t0, 3), " sec")
   }
@@ -651,6 +673,9 @@ predict.stLMM_recovery <- function(object,
 
     map <- process_maps[[i]]$map
     process_scale <- process_maps[[i]]$scale
+    power <- if(!is.null(term$scale_by)) term_power_draws(term, object, draw_index, newdata, n0)
+    if(!is.null(power) && !is.matrix(power))
+      process_scale <- (process_scale %||% 1) * power
     if(predict_timing)
       t0_term <- proc.time()[["elapsed"]]
 
@@ -668,6 +693,7 @@ predict.stLMM_recovery <- function(object,
       if(isTRUE(return_w_samples))
         term_w_samples[, existing_col] <- existing_w
       existing_mu <- existing_w
+      if(is.matrix(power)) existing_mu <- existing_mu * power[, existing_col, drop = FALSE]
       if(!is.null(process_scale))
         existing_mu <- sweep(existing_mu, 2L, process_scale[existing_col], `*`)
       mu[, existing_col] <- mu[, existing_col, drop = FALSE] + existing_mu
@@ -756,6 +782,7 @@ predict.stLMM_recovery <- function(object,
       if(isTRUE(return_w_samples))
         term_w_samples[, new_col] <- new_w_rows
       new_mu <- new_w_rows
+      if(is.matrix(power)) new_mu <- new_mu * power[, new_col, drop = FALSE]
       if(!is.null(process_scale))
         new_mu <- sweep(new_mu, 2L, process_scale[new_col], `*`)
       mu[, new_col] <- mu[, new_col, drop = FALSE] + new_mu
@@ -1747,6 +1774,9 @@ add_new_iid_prediction <- function(mu, object, newdata, draw_index){
       x[rows]
     }, numeric(length(rows)))
     design <- matrix(design, nrow = length(rows), ncol = k)
+    binding <- object$backend$iid_power[[term$formula_term %||% term$name]]
+    power <- if(!is.null(binding)) term_power_draws(binding, object, draw_index, newdata, nrow(newdata), rows)
+    if(!is.null(power) && !is.matrix(power)) design <- design * power
     if(!is.null(term$covariance)){
       sample_names <- iid_covariance_sample_names(term)
       draws <- object$iid_covariance_samples[draw_index, sample_names, drop = FALSE]
@@ -1756,13 +1786,17 @@ add_new_iid_prediction <- function(mu, object, newdata, draw_index){
         covariance[lower] <- draws[s, ]
         covariance[upper.tri(covariance)] <- t(covariance)[upper.tri(covariance)]
         b <- matrix(stats::rnorm(length(new_levels) * k), ncol = k) %*% chol(covariance)
-        mu[s, rows] <- mu[s, rows] + rowSums(b[index, , drop = FALSE] * design)
+        effect <- rowSums(b[index, , drop = FALSE] * design)
+        if(is.matrix(power)) effect <- effect * power[s, ]
+        mu[s, rows] <- mu[s, rows] + effect
       }
     } else {
       variance <- object$iid_sigma_sq_samples[draw_index, paste0(term$name, "_sigma_sq")]
       for(s in seq_along(draw_index)){
         b <- stats::rnorm(length(new_levels), sd = sqrt(variance[s]))
-        mu[s, rows] <- mu[s, rows] + b[index] * design[, 1L]
+        effect <- b[index] * design[, 1L]
+        if(is.matrix(power)) effect <- effect * power[s, ]
+        mu[s, rows] <- mu[s, rows] + effect
       }
     }
   }

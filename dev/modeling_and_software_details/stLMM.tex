@@ -231,7 +231,7 @@ Standard R formula offsets are supported through \texttt{offset()}. The offset i
 
 \texttt{starting} and \texttt{tuning} are optional. If omitted, the sampler uses conservative defaults, which should be checked against the scale and dependence structure of the fitted model.
 
-Priors are supplied through explicit prior constructors. Fixed effects may use \texttt{flat()} or \texttt{normal(mean, sd)}. The Gaussian likelihood defaults to \texttt{flat()} for $\bbeta$, while augmented non-Gaussian likelihoods default to \texttt{normal(mean = 0, sd = 10)}. The \texttt{normal()} constructor defines independent normal priors and allows scalar or coefficient-specific mean and standard-deviation vectors. The \texttt{flat()} and \texttt{normal()} constructors are accepted only for \texttt{priors\$beta}.
+Priors are supplied through explicit prior constructors. Fixed effects may use \texttt{flat()} or \texttt{normal(mean, sd)}. The Gaussian likelihood defaults to \texttt{flat()} for $\bbeta$, while augmented non-Gaussian likelihoods default to \texttt{normal(mean = 0, sd = 10)}. The \texttt{normal()} constructor defines independent normal priors and allows scalar or coefficient-specific mean and standard-deviation vectors. Use \texttt{flat()} for fixed effects under \texttt{priors\$beta}. Each estimated covariate-scaling exponent takes a scalar \texttt{normal(mean, sd)} prior.
 
 The inverse-gamma constructor \texttt{ig(shape, scale)} uses the shape--scale parameterization. Variance parameters may use \texttt{ig()}, \texttt{log\_normal()}, \texttt{gamma\_dist()}, \texttt{half\_normal()}, or \texttt{half\_t()}, including scalar iid grouped random-effect variances under either IID sampling strategy. The half-normal and half-\textit{t} priors are specified on the standard deviation scale but are applied to the corresponding variance parameter with the appropriate density transformation. Covariance theta parameters use prior families allowed by the correlation-model registry and must have finite support so the sampler can use the bounded-logit transformation.
 
@@ -760,6 +760,80 @@ The default residual model estimates one global scalar $\tau^2$, with $p_i=\tau^
   \epsilon_i \sim N(0,\tau^2).
 \end{equation}
 Omitting \texttt{resid()} is equivalent to writing either \texttt{resid()} or \texttt{resid(model = "tau\_sq")}. The prior, starting value, and tuning value for this default model are supplied through the \texttt{resid} control block, for example \texttt{priors = list(resid = list(tau\_sq = ig(shape, scale)))}. This remains the recommended default unless the response is a direct estimate with a meaningful design-based variance, or unless residual variation is expected to differ across known groups.
+
+\subsection{Residual scale from an observed covariate}
+\index{power variance}
+
+For a positive covariate $x_i$ and a specified reference $x_0>0$,
+\verb|resid(scale_by = power_scale(x, reference = x0))| gives
+\[
+  \mathrm{SD}(\epsilon_i)=\tau (x_i/x_0)^\delta,\qquad
+  p_i = \tau^{-2}(x_i/x_0)^{-2\delta}.
+\]
+The prior on the baseline scale applies at $x_0$. For example, fixing
+$\delta=-1/2$ gives a variance inversely proportional to $x_i$, and doubling
+$x_i$ halves the variance. Supply the exponent with
+\verb|starting = list(resid = list(delta = fixed(-0.5)))|.
+For a fixed exponent the sampler precomputes the relative precision at each
+observed response. To estimate $\delta$, supply a normal prior on its signed
+value, for example \verb|priors = list(resid = list(delta = normal(0, 0.5)))|.
+The sampler stores $\ell_i=\log(x_i)-\log(x_0)$ and evaluates proposed
+precisions $p_i=\exp[-\log(\tau^2)-2\delta\ell_i]$. The covariance
+Metropolis update uses the identity coordinate for $\delta$. Its target
+includes the normal prior density, the covariance log determinant and the
+quadratic form computed with the proposed precisions. The sparse matrix
+pattern is the same for every exponent. An accepted proposal installs its
+precision vector along with its factorization.
+
+\verb|fit$samples$scale[, "resid_delta"]| gives one exponent per iteration.
+Each recovered state and predictive response uses the exponent and baseline
+variance at that iteration. At a new row, use its covariate and the fitted
+reference to compute the residual SD.
+
+\subsection{Power-scaled process contributions}
+For a Gaussian structured term with observation map $m(i)$, let $z_i$ be
+its original loading (one for an intercept process). If the latent process
+$w$ has covariance $K$, its contribution to observation $i$ is
+\[
+  h_i w_{m(i)}, \qquad h_i=z_i\exp(\delta\ell_i),\qquad
+  \mathrm{Cov}(h_iw_{m(i)},h_jw_{m(j)})=h_i h_j K_{m(i),m(j)}.
+\]
+Thus rows at the same node may have different amplitudes. A covariance
+proposal updates the numerical loadings in the observation matrix. The node
+map, graph and symbolic factorization can be reused. For a fixed exponent,
+the loadings are computed once. Recovery uses the selected iteration's
+loadings, and predictions use the same exponent with each new row's covariate.
+
+A process-specific exponent uses \verb|scale_delta| in its term's controls.
+A residual and any number of processes may specify the same
+\verb|share| name, column and reference. Their baseline covariance parameters
+remain distinct. One exponent then contributes one normal prior to the
+posterior, and one column to the retained draws. Its candidate value enters
+every participating loading and residual precision in the same likelihood
+evaluation. The default joint Metropolis proposal includes each distinct
+exponent once. With \verb|metropolis = "by_term"|, an exponent with one owner
+joins its owner's block. A power used by multiple components gets one scalar
+block, with the other covariance parameters held at their current values.
+
+For an IID term, write $Z_b$ for its original design matrix and
+$D_\delta=\operatorname{diag}\{\exp(\delta\ell_i)\}$. Its contribution is
+$D_\delta Z_b b$. This scales the entire row of a random-intercept and
+slope design. At the reference covariate the coefficients retain their
+baseline covariance. One exponent belongs to the formula even if its
+independent coefficients or parent groups have distinct variance parameters.
+Under by-term blocking, a power spanning several covariance blocks gets one
+proposal of its own.
+
+With separate IID sampling, a proposal for $\delta$ conditions on the
+current $b$ and uses the residual $y-X\beta-D_\delta Z_b b$ after offsets
+and other conditional effects are removed. A proposal changing only IID
+loadings reuses the current marginal covariance factor in this update.
+With collapsed IID sampling,
+$D_\delta Z_b$ enters the joint observation matrix; the sparse row and
+column indices are reusable for all proposals. Recovery uses the design
+at the selected posterior draw. For a new group, one draw from the
+coefficient distribution supplies every row in that group, and each row
+receives its own amplitude multiplier.
 
 \subsection{Fixed row-specific variances}
 \index{resid@\texttt{resid()}}
