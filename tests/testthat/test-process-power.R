@@ -98,30 +98,29 @@ test_that("estimated GP and residual powers match the dense posterior", {
   }
 })
 
-test_that("fixed powers use the existing row loadings for every structured term", {
+test_that("both scale functions reproduce explicit row loadings for every structured term", {
   ids <- letters[1:4]
   g <- car_graph(Matrix::sparseMatrix(i = c(1:3, 2:4), j = c(2:4, 1:3),
                                       x = 1, dims = c(4, 4), dimnames = list(ids, ids)))
   dat <- expand.grid(area = ids, time = 1:3)
   dat$s <- seq_len(nrow(dat)) / 4
-  dat$x <- exp(sin(dat$s))
+  dat$u <- sin(dat$s) - 0.5
+  dat$x <- exp(dat$u + 0.5)
   dat$z <- rep(c(-1, 0, 1), 4)
   dat$loading <- dat$z * dat$x^(-0.5)
   dat$y <- cos(dat$s)
   dat$y[5] <- NA
-  forms <- c(nngp = "nngp(s, m = 2)", ar1 = "ar1(s)", car = "car(area, graph = g)",
+  forms <- c(gp = "gp(s)", nngp = "nngp(s, m = 2)", ar1 = "ar1(s)", car = "car(area, graph = g)",
              dagar = "dagar(area, graph = g)", car_time = "car_time(area, time, graph = g)",
              dagar_time = "dagar_time(area, time, graph = g)")
   for(type in names(forms)){
     term <- forms[[type]]
     form <- as.formula(paste("y ~ 0 + loading:", term))
-    scaled <- sub("[)]$", ", scale_by = power_scale(x, 1))", term)
-    scaled_form <- as.formula(paste("y ~ 0 + z:", scaled))
     owner <- paste0(type, "_1")
     start <- list(tau_sq = fixed(.35))
     ctrl <- list(sigma_sq = fixed(.7))
     if(type %in% c("car", "dagar", "car_time", "dagar_time")) ctrl$rho <- fixed(.3)
-    if(type %in% c("nngp", "ar1", "car_time", "dagar_time")) ctrl$phi <- fixed(.4)
+    if(type %in% c("gp", "nngp", "ar1", "car_time", "dagar_time")) ctrl$phi <- fixed(.4)
     start[[owner]] <- ctrl
     run <- function(form, start){
       set.seed(6931)
@@ -129,11 +128,17 @@ test_that("fixed powers use the existing row loadings for every structured term"
       recover(fit)
     }
     ref <- run(form, start)
-    start[[owner]]$scale_delta <- fixed(-.5)
-    fit <- run(scaled_form, start)
-    expect_equal(fitted(fit, summary = FALSE), fitted(ref, summary = FALSE), tolerance = 1e-12)
-    expect_equal(predict(fit, dat)$mu_samples, predict(ref, dat)$mu_samples, tolerance = 1e-12)
-    expect_identical(fit$backend$graphs, ref$backend$graphs)
+    specs <- list(scale_delta = power_scale(x, 1), scale_slope = exp_scale(u, -0.5))
+    for(field in names(specs)){
+      sc <- specs[[field]]
+      scaled <- sub("[)]$", ", scale_by = sc)", term)
+      scaled_start <- start
+      scaled_start[[owner]][[field]] <- fixed(-0.5)
+      fit <- run(as.formula(paste("y ~ 0 + z:", scaled)), scaled_start)
+      expect_equal(fitted(fit, summary = FALSE), fitted(ref, summary = FALSE), tolerance = 1e-12)
+      expect_equal(predict(fit, dat)$mu_samples, predict(ref, dat)$mu_samples, tolerance = 1e-12)
+      expect_identical(fit$backend$graphs, ref$backend$graphs)
+    }
   }
 })
 

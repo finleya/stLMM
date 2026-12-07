@@ -80,23 +80,25 @@ prediction_residual_sd_samples <- function(object, newdata, n0, draw_index, wher
   residual_model <- object$backend$residual_model
   if(is.null(residual_model) || identical(residual_model$type, "global_tau"))
     return(NULL)
-  if(identical(residual_model$type, "power_variance")){
+  if(!is.null(residual_model$scale_by)){
     parameter <- residual_model$scale_by$parameter
     if(!is.null(parameter)){
       ratio <- if(is.null(newdata)) residual_model$log_ratio else
-        power_log_ratio(residual_model$scale_by, newdata, n0)
+        scale_basis(residual_model$scale_by, newdata, n0)
       delta <- object$samples$scale[draw_index, parameter]
       log_sd <- 0.5 * log(object$tau_sq_samples[draw_index]) + outer(delta, ratio[rows])
       sd <- exp(log_sd)
       if(any(!is.finite(sd) | sd <= 0))
-        stop("error: power_scale() gives a missing or invalid residual SD for ", where)
+        stop("error: scale_by gives a missing or invalid residual SD for ", where)
       return(sd)
     }
-    multiplier <- if(is.null(newdata)) residual_model$sd_multiplier else
-      exp(residual_model$delta * power_log_ratio(residual_model$scale_by, newdata, n0))
+    multiplier <- if(is.null(newdata)) residual_model$sd_multiplier else {
+      coefficient <- residual_model$scale_by$fixed %||% residual_model[["delta"]]
+      exp(coefficient * scale_basis(residual_model$scale_by, newdata, n0))
+    }
     multiplier <- multiplier[rows]
     if(any(!is.finite(multiplier) | multiplier <= 0))
-      stop("error: power_scale() requires a positive finite covariate and SD multiplier for ", where)
+      stop("error: scale_by requires a valid covariate and a positive finite SD multiplier for ", where)
     return(outer(sqrt(object$tau_sq_samples[draw_index]), multiplier))
   }
   if(identical(residual_model$type, "fixed_variance")){
@@ -673,7 +675,7 @@ predict.stLMM_recovery <- function(object,
 
     map <- process_maps[[i]]$map
     process_scale <- process_maps[[i]]$scale
-    power <- if(!is.null(term$scale_by)) term_power_draws(term, object, draw_index, newdata, n0)
+    power <- if(!is.null(term$scale_by)) term_scale_draws(term, object, draw_index, newdata, n0)
     if(!is.null(power) && !is.matrix(power))
       process_scale <- (process_scale %||% 1) * power
     if(predict_timing)
@@ -1775,7 +1777,7 @@ add_new_iid_prediction <- function(mu, object, newdata, draw_index){
     }, numeric(length(rows)))
     design <- matrix(design, nrow = length(rows), ncol = k)
     binding <- object$backend$iid_power[[term$formula_term %||% term$name]]
-    power <- if(!is.null(binding)) term_power_draws(binding, object, draw_index, newdata, nrow(newdata), rows)
+    power <- if(!is.null(binding)) term_scale_draws(binding, object, draw_index, newdata, nrow(newdata), rows)
     if(!is.null(power) && !is.matrix(power)) design <- design * power
     if(!is.null(term$covariance)){
       sample_names <- iid_covariance_sample_names(term)

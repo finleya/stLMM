@@ -41,7 +41,7 @@ CAR and CAR-time prediction rows must use existing graph areas; CAR-time rows
 must also use fitted time values.}
 \item{y_samples}{Logical; if \code{TRUE}, also simulate observation-level
 posterior predictive samples. Gaussian fits use the fitted residual variance.
-For \code{\link{power_scale}} residuals, include the scale covariate in
+For \code{\link{power_scale}} or \code{\link{exp_scale}} residuals, include the scale covariate in
 \code{newdata} when requesting response draws. Mean predictions require that
 covariate only if it also enters the mean model. Each scaled IID or structured term requires
 its covariate for both mean and response predictions.

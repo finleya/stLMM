@@ -978,7 +978,7 @@ build_process_components <- function(formula,
     }
 
     if(!is.null(spec$scale_expr))
-      comp$term$scale_by <- eval_term_power(spec$scale_expr, environment(formula))
+      comp$term$scale_by <- eval_term_scale(spec$scale_expr, environment(formula))
 
     terms_out[[i]] <- comp$term
     terms_out[[i]]$graph_id <- gid

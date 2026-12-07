@@ -147,7 +147,7 @@ defaults to avoid drawing very large posterior or prediction objects by
 accident.
 }
 \details{
-For a power-scaled IID term, the stored random coefficients and the combined
+For a covariate-scaled IID term, the stored random coefficients and the combined
 coefficients are evaluated at the term's reference covariate value. Use
 \code{predict()} for the contribution at a specified covariate value.
 

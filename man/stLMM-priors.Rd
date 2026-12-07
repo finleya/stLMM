@@ -90,6 +90,13 @@ example \code{priors$gp_1$scale_delta}. A named exponent shared by components
 uses one prior under \code{priors$scale}, for example
 \code{priors$scale$river$delta}. Use the same path in \code{starting} or \code{tuning}.
 
+For \code{\link{exp_scale}}, the signed slope is the change in log SD or
+log amplitude per unit of the covariate. Set its normal prior or fixed
+value using \code{slope} for a residual or shared coefficient and
+\code{scale_slope} for an IID or structured term. For example,
+\code{priors$gp_1$scale_slope = normal(0, 0.1)} gives about 95 percent prior
+probability to a one-unit amplitude multiplier between 0.82 and 1.22.
+
 For fixed effects, use \code{priors = list(beta = flat())} or
 \code{priors = list(beta = normal(mean, sd))}. A flat beta prior
 is the improper prior used by earlier versions of the sampler. A normal beta

@@ -1090,9 +1090,11 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
       type_r = getListElement(residual_r, "type");
       if(type_r != R_NilValue){
         typeName = as_char_scalar(type_r, "backend$residual_model$type");
+        const bool covariateScale = std::strcmp(typeName, "power_variance") == 0 ||
+                                    std::strcmp(typeName, "exp_variance") == 0;
         if(std::strcmp(typeName, "global_tau") == 0){
           s->residualModel = 0;
-        } else if(std::strcmp(typeName, "power_variance") == 0 &&
+        } else if(covariateScale &&
                   getListElement(residual_r, "log_ratio_obs") != R_NilValue){
           SEXP ratio = getListElement(residual_r, "log_ratio_obs");
           s->residPower = as_int_scalar(getListElement(residual_r, "power_index"), "residual power index") - 1;
@@ -1100,7 +1102,7 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
              s->residPower < 0 || s->residPower >= s->nPower)
             Rf_error("invalid residual scale binding");
           s->powerLogRatio = REAL(ratio);
-        } else if(std::strcmp(typeName, "power_variance") == 0){
+        } else if(covariateScale){
           prec_r = getListElement(residual_r, "relative_precision_obs");
           if(TYPEOF(prec_r) != REALSXP || LENGTH(prec_r) != s->n)
             Rf_error("backend$residual_model$relative_precision_obs malformed");

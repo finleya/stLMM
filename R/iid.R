@@ -174,7 +174,7 @@ build_iid_components <- function(formula, data){
 
   for(i in seq_along(specs)){
     if(!is.null(specs[[i]]$scale_expr)){
-      specs[[i]]$scale_by <- eval_term_power(specs[[i]]$scale_expr, environment(formula))
+      specs[[i]]$scale_by <- eval_term_scale(specs[[i]]$scale_expr, environment(formula))
       specs[[i]]$scale_expr <- NULL
     }
     specs[[i]]$name <- iid_names[i]
@@ -390,7 +390,7 @@ iid_mean_draws <- function(object, Z, draw_index, newdata = NULL){
   for(term in powers){
     cols <- term$columns
     effect <- as.matrix(alpha[, cols, drop = FALSE] %*% Matrix::t(Z[, cols, drop = FALSE]))
-    power <- term_power_draws(term, object, draw_index, newdata, nrow(Z))
+    power <- term_scale_draws(term, object, draw_index, newdata, nrow(Z))
     mu <- mu + if(is.matrix(power)) effect * power else sweep(effect, 2L, power, `*`)
   }
   mu

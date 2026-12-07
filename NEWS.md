@@ -1,3 +1,13 @@
+# stLMM 0.0.9
+
+- Gaussian residuals, IID terms, and structured processes accept
+  `scale_by = exp_scale(x, reference = x0)`. A one-unit increase in the
+  covariate multiplies residual SD or term amplitude by `exp(slope)`.
+  Both the covariate and the required reference can be zero or negative.
+  Slopes can be fixed, estimated separately, or shared by name.
+- `resid()` reports an error when `group`, `variance`, or `vhat` is supplied
+  alongside `scale_by`. Previously these arguments were silently ignored.
+
 # stLMM 0.0.8
 
 - Gaussian residuals, IID terms, and structured processes accept

@@ -225,6 +225,32 @@ ggplot(group_variance_summary, aes(group, posterior_mean)) +
   )
 ```
 
+## Residual SD as a function of temperature
+
+Suppose repeated sensor measurements become more variable as temperature
+rises. Use freezing as the reference temperature. Each degree Celsius
+multiplies the residual SD by `exp(slope)`, and `tau_sq` is the residual
+variance at 0 °C. In this simulation the true slope is 0.06 per degree.
+
+```{r temperature-scale}
+sensor <- data.frame(temp_c = seq(-10, 10, length.out = 100))
+sensor$y <- 5 + 0.2 * sensor$temp_c +
+  rnorm(nrow(sensor), sd = 0.5 * exp(0.06 * sensor$temp_c))
+
+fit_sensor <- stLMM(
+  y ~ temp_c + resid(scale_by = exp_scale(temp_c, reference = 0)),
+  data = sensor,
+  priors = list(resid = list(slope = normal(0, 0.1), tau_sq = ig(3, 0.5))),
+  n_samples = 2000,
+  verbose = FALSE
+)
+s <- as_samples(fit_sensor, burn = 500)
+quantile(exp(5 * s$resid_slope), c(0.025, 0.5, 0.975))
+```
+
+The quantiles summarize the residual SD multiplier for a five-degree increase.
+A response prediction uses the new row's temperature and the same reference.
+
 ## Direct-estimate setting
 
 Suppose area $i$ has a direct estimate $\hat{y}_i$ for an underlying area-level target $\theta_i$. A simple working model is

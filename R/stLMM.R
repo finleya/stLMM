@@ -880,9 +880,10 @@ stLMM <- function(formula, data = parent.frame(),
         prior_block <- normalize_param_block(get_term_block(priors, term), prior_where)
 
         if(!is.null(term$scale_by)){
-            start_block$scale_delta <- NULL
-            tune_block$scale_delta <- NULL
-            prior_block$scale_delta <- NULL
+            field <- paste0("scale_", scale_parameter_name(term$scale_by))
+            start_block[[field]] <- NULL
+            tune_block[[field]] <- NULL
+            prior_block[[field]] <- NULL
             if(!length(tune_block)) tune_block <- NULL
         }
         if(!is.null(start_block)){
@@ -1254,34 +1255,43 @@ stLMM <- function(formula, data = parent.frame(),
     names(proc_specs) <- vapply(proc_info$process_terms, `[[`, character(1), "name")
     iid_specs <- stats::setNames(lapply(iid_info$terms, function(term) term$scale_by), iid_info$iid_names)
     specs <- Filter(Negate(is.null), c(list(resid = residual$scale_by), proc_specs, iid_specs))
-    power_cfg <- list(start = starting, tune = tuning, prior = priors)
-    for(term in c(proc_info$process_terms, iid_info$terms)){
-        if(is.null(term$scale_by)) next
-        for(kind in names(power_cfg)){
-            block <- get_term_block(power_cfg[[kind]], term)
-            block <- normalize_param_block(block, paste0(kind, "$", term$name))
-            power_cfg[[kind]][[term$name]] <- block
+    # In a grouped residual model these names may be group levels.
+    if(is.null(residual) || residual$type == "global_tau" || !is.null(residual$scale_by)){
+        allowed <- if(!is.null(residual$scale_by)) scale_parameter_name(residual$scale_by)
+        for(field in setdiff(c("delta", "slope"), allowed)){
+            if(any(vapply(list(starting, tuning, priors), function(x) !is.null(get_resid_control(x, field)), logical(1))))
+                stop("error: residual ", field, " requires scale_by = ",
+                     if(field == "delta") "power_scale(x, reference)" else "exp_scale(x, reference)")
         }
     }
-    controls <- power_controls(specs, power_cfg)
+    scale_cfg <- list(start = starting, tune = tuning, prior = priors)
+    for(term in c(proc_info$process_terms, iid_info$terms)){
+        if(is.null(term$scale_by)) next
+        for(kind in names(scale_cfg)){
+            block <- get_term_block(scale_cfg[[kind]], term)
+            block <- normalize_param_block(block, paste0(kind, "$", term$name))
+            scale_cfg[[kind]][[term$name]] <- block
+        }
+    }
+    controls <- scale_controls(specs, scale_cfg)
     # IID covariance controls continue to see only their own parameters.
-    without_iid_powers <- function(cfg){
+    without_iid_scales <- function(cfg){
         for(owner in intersect(names(cfg), names(Filter(Negate(is.null), iid_specs)))){
             block <- normalize_param_block(cfg[[owner]], owner)
-            block$scale_delta <- NULL
+            block[[paste0("scale_", scale_parameter_name(iid_specs[[owner]]))]] <- NULL
             cfg[[owner]] <- if(length(block)) block
         }
         cfg
     }
-    starting <- without_iid_powers(starting)
-    tuning <- without_iid_powers(tuning)
-    priors <- without_iid_powers(priors)
+    starting <- without_iid_scales(starting)
+    tuning <- without_iid_scales(tuning)
+    priors <- without_iid_scales(priors)
     if(is_augmented_likelihood && length(specs))
-        stop("error: power_scale() currently requires a Gaussian likelihood")
+        stop("error: scale_by requires a Gaussian likelihood")
     bindings <- parameters <- list()
     for(owner in names(specs)){
         ctrl <- controls[[owner]]
-        binding <- build_power_binding(specs[[owner]], owner, data, n, observed_index,
+        binding <- build_scale_binding(specs[[owner]], owner, data, n, observed_index,
                                        ctrl$start, ctrl$prior, ctrl$tune, chains)
         key <- binding$scale_by$parameter
         if(!is.null(key)){
@@ -1316,7 +1326,7 @@ stLMM <- function(formula, data = parent.frame(),
             stop("error: residual model must be created by resid()")
         if(residual$type == "global_tau"){
             residual_model <- list(type = "global_tau", label = residual$label %||% "tau_sq")
-        } else if(residual$type == "power_variance"){
+        } else if(!is.null(residual$scale_by)){
             residual_model <- c(list(type = residual$type, label = resid_info$residual_label), bindings$resid)
         } else if(residual$type == "fixed_variance"){
             residual_variance <- eval_residual_variance(
@@ -1373,9 +1383,6 @@ stLMM <- function(formula, data = parent.frame(),
     }
     fixed_residual_variance <- identical(residual_model$type, "fixed_variance")
     sampled_residual_variance <- residual_model$type %in% c("group_ig_variance", "scaled_variance")
-    if(identical(residual_model$type, "global_tau") &&
-       any(vapply(list(starting, tuning, priors), function(x) !is.null(get_resid_control(x, "delta")), logical(1))))
-        stop("error: a residual delta requires scale_by = power_scale(x, reference)")
 
     p <- ncol(X)
     ####################################################
@@ -1412,7 +1419,7 @@ stLMM <- function(formula, data = parent.frame(),
             terms[[i]]$power_multiplier <- binding$sd_multiplier
             terms[[i]]$power_log_ratio <- binding$log_ratio
             if(any(!is.finite(binding$log_ratio)) || any(!is.finite(binding$sd_multiplier) | binding$sd_multiplier <= 0))
-                stop("error: process scale requires finite positive covariates and multipliers for fitted rows")
+                stop("error: process scale requires valid covariates and positive finite multipliers for fitted rows")
         }
     }
 
@@ -1706,7 +1713,7 @@ stLMM <- function(formula, data = parent.frame(),
         informative[[key]] <- length(unique(ratio)) > 1L || (!free_variance && any(ratio != 0))
     }
     if(any(!informative))
-        stop("error: observed covariates do not identify the power at this reference: ",
+        stop("error: observed covariates do not identify the scale coefficient at this reference: ",
              paste(names(informative)[!informative], collapse = ", "))
 
     storage.mode(y) <- "double"
@@ -1742,7 +1749,7 @@ stLMM <- function(formula, data = parent.frame(),
         columns <- which(re_control_names[re_block_id] == owner)
         if(any(!is.finite(binding$log_ratio)) ||
            any(!is.finite(binding$sd_multiplier) | binding$sd_multiplier <= 0))
-            stop("error: IID scale requires positive finite covariates and multipliers for all fitted rows")
+            stop("error: IID scale requires valid covariates and positive finite multipliers for all fitted rows")
         iid_power[[owner]] <- list(name = owner, columns = columns, scale_by = binding$scale_by,
                                    power_multiplier = binding$sd_multiplier, power_log_ratio = binding$log_ratio)
         if(!is.null(binding$power_index)){
@@ -2107,11 +2114,8 @@ stLMM <- function(formula, data = parent.frame(),
         
     )
     
-    if(!is.null(residual_model$scale_by)){
-        scale_by <- residual_model$scale_by
-        scale_by$fixed <- residual_model[["delta"]]
-        backend$term_description_meta$global$residual$scale_by <- scale_by
-    }
+    if(!is.null(residual_model$scale_by))
+        backend$term_description_meta$global$residual$scale_by <- residual_model$scale_by
     if(estimate_size){
         backend$nb_size_control <- list(
             prior = nb_size_prior, tuning = as.double(size_tuning),

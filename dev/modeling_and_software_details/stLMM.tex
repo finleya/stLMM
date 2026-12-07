@@ -790,7 +790,21 @@ Each recovered state and predictive response uses the exponent and baseline
 variance at that iteration. At a new row, use its covariate and the fitted
 reference to compute the residual SD.
 
-\subsection{Power-scaled process contributions}
+For an exponential variance function, use
+\verb|resid(scale_by = exp_scale(x, reference = x0))|. The SD and precision are
+\[
+  s_i = \tau \exp\{b(x_i-x_0)\}, \qquad
+  p_i = \tau^{-2}\exp\{-2b(x_i-x_0)\}.
+\]
+Both $x_i$ and $x_0$ can be any finite real values. A one-unit increase in
+$x_i$ multiplies the SD by $\exp(b)$. Supply \verb|slope| in the residual
+controls and use \verb|resid_slope| for its posterior draws. This is the
+\texttt{nlme::varExp} curve with the baseline SD defined at $x_0$.
+For both curves the sampler uses a precomputed covariate $\ell_i$ and a
+signed coefficient. Exponential scaling takes $\ell_i=x_i-x_0$ and
+coefficient $b$. Recovery and prediction apply the same transformation.
+
+\subsection{Covariate-scaled process contributions}
 For a Gaussian structured term with observation map $m(i)$, let $z_i$ be
 its original loading (one for an intercept process). If the latent process
 $w$ has covariance $K$, its contribution to observation $i$ is
@@ -803,6 +817,13 @@ proposal updates the numerical loadings in the observation matrix. The node
 map, graph and symbolic factorization can be reused. For a fixed exponent,
 the loadings are computed once. Recovery uses the selected iteration's
 loadings, and predictions use the same exponent with each new row's covariate.
+
+The same equations hold for exponential scaling with $b$ in place of
+$\delta$ and $\ell_i=x_i-x_0$. A structured or IID term takes
+\verb|scale_slope| in its control block. A shared exponential coefficient
+uses \verb|slope| in the named shared block. Components sharing a coefficient
+use the same curve, covariate and reference. The multiplier rescales each
+row's contribution while preserving the latent correlation function.
 
 A process-specific exponent uses \verb|scale_delta| in its term's controls.
 A residual and any number of processes may specify the same

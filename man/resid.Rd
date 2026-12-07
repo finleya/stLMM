@@ -1,6 +1,7 @@
 \name{resid}
 \alias{resid}
 \alias{power_scale}
+\alias{exp_scale}
 \title{Residual variance formula term}
 \usage{
 resid(model = c("tau_sq", "constant", "fixed", "group", "scaled"), group,
@@ -10,6 +11,7 @@ resid(model = c("tau_sq", "constant", "fixed", "group", "scaled"), group,
   starting = NULL, tuning = 0.1, scale_by = NULL)
 
 power_scale(x, reference, share = NULL)
+exp_scale(x, reference, share = NULL)
 }
 \arguments{
 \item{model}{Residual variance model. \code{"tau_sq"} and \code{"constant"}
@@ -18,17 +20,18 @@ row-specific variances. \code{"group"} estimates one residual variance per
 group. \code{"scaled"} estimates a low-dimensional scaling model for supplied
 row-specific variances.}
 \item{group}{Grouping variable for sampled group-specific residual variances.}
-\item{scale_by}{Optional \code{power_scale()} specification for the Gaussian
-\code{"tau_sq"} model.}
-\item{x}{Bare name of a numeric data column containing positive, finite
-values for rows that require a residual SD.}
-\item{reference}{Required positive, finite covariate value in the units of
-\code{x}. The residual variance at this value is \code{tau_sq}.}
-\item{share}{Optional name for one exponent used by multiple components. Components
-with the same name must specify the same covariate and reference. Supply its
+\item{scale_by}{Optional \code{power_scale()} or \code{exp_scale()} specification
+for the Gaussian \code{"tau_sq"} model. Supplying \code{group}, \code{variance}
+or \code{vhat} together with \code{scale_by} is an error.}
+\item{x}{Bare name of a numeric data column containing finite values for rows
+that require a residual SD. Power scaling requires positive values.}
+\item{reference}{Required finite covariate value in the units of
+\code{x}, positive for power scaling. The residual variance at this value is \code{tau_sq}.}
+\item{share}{Optional name for one coefficient used by multiple components. Components
+with the same name must specify the same scale function, covariate and reference. Supply its
 prior once, for example \code{priors = list(scale = list(river = list(delta = normal(0, 0.5))))}.
 Use the same location in \code{starting} or \code{tuning}. Omitting \code{share}
-gives each component its own exponent. See \link{stLMM-terms}.}
+gives each component its own coefficient. See \link{stLMM-terms}.}
 \item{variance}{Numeric vector or expression evaluated in the model data giving
 one residual variance per row. This is used by \code{model = "fixed"},
 \code{model = "group"} with direct-estimate-informed priors, and
@@ -107,6 +110,17 @@ a name such as \code{shared_river_delta}.
 \code{fit$term_description$global$residual$scale_by} records the column name,
 reference, and either the parameter name or the fixed exponent.
 
+With \code{resid(scale_by = exp_scale(x, reference))}, the residual SD
+is \eqn{\tau \exp[b(x - x_{\rm ref})]}. A one-unit increase in \code{x}
+multiplies SD by \eqn{\exp(b)}. Set \code{priors$resid$slope = normal(mean, sd)}
+to estimate \eqn{b}, or \code{starting$resid$slope = fixed(value)} to fix it.
+A numeric starting value initializes an estimated slope. Tuning uses the same
+parameter name. A private slope is stored in \code{fit$samples$scale[, "resid_slope"]}.
+A shared slope uses a control such as \code{priors$scale$sensor$slope} and a
+single posterior column \code{shared_sensor_slope}. Both curves are normalized
+to one at the reference. Their residual variance functions correspond to
+\code{nlme::varPower} (positive covariates) and \code{nlme::varExp}.
+
 \code{resid(model = "fixed", variance = vhat)} uses observed-row precision
 \code{obs_precision_i = 1 / vhat_i}. When this model is used, \code{tau_sq} is
 not sampled. Prediction of new response draws with \code{y_samples = TRUE}
@@ -144,9 +158,9 @@ parameters are supplied with the \code{starting} argument inside
 \code{resid(...)}.
 }
 \value{
-\code{power_scale()} returns a scale specification containing the column name
-and reference for \code{resid()} or a structured process term. A named shared
-exponent is recorded in the specification.
+\code{power_scale()} and \code{exp_scale()} return a specification containing
+the covariate column, reference and optional shared name for \code{resid()},
+an IID term or a structured process.
 
 An object of class \code{stLMM_residual} that encodes the residual variance
 model selected by the formula term. The object is intended for use inside
@@ -161,6 +175,7 @@ n_eff <- rep(c(10, 20, 30), each = 2)
 
 resid()
 resid(scale_by = power_scale(duration, reference = 10))
+resid(scale_by = exp_scale(temperature, reference = 0))
 resid(model = "fixed", variance = vhat)
 resid(model = "group", group = area)
 resid(model = "group", group = area, variance = vhat, prior = "ig", shape = 6)

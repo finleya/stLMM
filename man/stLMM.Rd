@@ -183,11 +183,12 @@ entries such as \code{beta_samples}, \code{tau_sq_samples},
 \code{iid_sigma_sq_samples} (scalar and independent coefficient-formula iid variances), and
 \code{iid_covariance_samples} (unstructured coefficient-formula terms), and
 through the active-component list \code{samples}. Empty sample blocks for absent
-model components are \code{NULL}. Estimated scale exponents appear in
+model components are \code{NULL}. Estimated exponents and exponential slopes appear in
 \code{samples$scale}, with one column per parameter. For a Gaussian residual
 power the private column is \code{resid_delta}. A process uses a name such as
 \code{gp_1_scale_delta}. A named shared power has a single column such as
-\code{shared_river_delta}. Covariance Metropolis diagnostics are
+\code{shared_river_delta}. Exponential scaling uses the suffix \code{slope},
+for example \code{resid_slope} or \code{gp_1_scale_slope}. Covariance Metropolis diagnostics are
 returned as \code{covariance_acceptance} and \code{adaptive_metropolis}. The
 default is one global covariance block; optional blocking and scalar-update
 diagnostics are stored in \code{adaptive_metropolis$blocks}. The object also
@@ -481,7 +482,7 @@ Process terms require priors for parameters that are sampled. The Gaussian
 likelihood defaults to a flat fixed effect prior, while augmented non-Gaussian likelihoods
 default to \code{normal(mean = 0, sd = 10)} for fixed effects. Use
 \code{flat()} for fixed effects under \code{priors$beta}. Each estimated
-\code{\link{power_scale}} exponent takes a scalar \code{normal(mean, sd)} prior. Variance parameters are positive. The
+\code{\link{power_scale}} exponent or \code{\link{exp_scale}} slope takes a scalar \code{normal(mean, sd)} prior. Variance parameters are positive. The
 \code{half_normal()} and \code{half_t()} variance-prior constructors are
 specified on the corresponding standard deviation scale and transformed
 internally to the variance scale. Covariance theta parameters use a

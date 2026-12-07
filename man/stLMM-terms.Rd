@@ -118,7 +118,7 @@ parents and uses the corresponding parent's posterior covariance. New parent
 levels are not supported, even with \code{allow_new_levels = TRUE}.
 }
 
-\section{Power-scaled IID terms}{
+\section{Covariate-scaled IID terms}{
 In a Gaussian model, \code{iid(plot, ~ 1 + z, scale_by = power_scale(x, reference = 10))}
 gives the contribution \eqn{(x_i/10)^\delta (b_{0j} + z_i b_{1j})} for a row
 in plot \eqn{j}. At \code{x = 10}, the intercept and slope have the covariance
@@ -138,6 +138,10 @@ IID terms, structured processes or the Gaussian residual. Include the
 scale covariate for fitted rows and in \code{newdata}. Prediction for a new
 plot samples one coefficient vector per draw and applies the multiplier at
 each prediction row.
+
+With \code{exp_scale(x, reference = x0)}, the IID row multiplier is
+\eqn{\exp[b(x_i-x_0)]}. Use \code{scale_slope} in the IID control block.
+Both separate and collapsed IID sampling support the two scale functions.
 }
 
 \section{Structured latent process terms}{
@@ -256,8 +260,10 @@ latent-normal augmentation, and \code{\link{recover}} selects from those draws.
 \section{Covariate-dependent process amplitude}{
 In Gaussian models, \code{gp()}, \code{nngp()}, \code{ar1()}, \code{car()},
 \code{dagar()}, \code{car_time()} and \code{dagar_time()} accept
-\code{scale_by = power_scale(x, reference = x0)}. At row \eqn{i} the
-contribution of the process is multiplied by \eqn{(x_i/x_0)^\delta}.
+\code{scale_by = power_scale(x, reference = x0)} or
+\code{scale_by = exp_scale(x, reference = x0)}. At row \eqn{i} the
+process contribution is multiplied by \eqn{(x_i/x_0)^\delta} or
+\eqn{\exp[b(x_i-x_0)]}, respectively.
 The multiplier is one at the reference, including for a varying coefficient
 whose signed loading also multiplies the process. Repeated observations can
 have different amplitudes at the same latent node. The latent correlation
@@ -275,8 +281,10 @@ To tie a GP and residual exponent, construct
 \code{gp(s, scale_by = sc) + resid(scale_by = sc)} in the formula. Give
 \code{priors$scale$river$delta} one normal prior. Both terms use the same
 \code{shared_river_delta} draw and retain their own baseline variances.
-New prediction rows require positive finite values of the process scale
-covariate. Recovered latent draws and \code{predict(..., return_w_samples = TRUE)}
+An exponential slope uses \code{scale_slope} in a term's controls and draws
+such as \code{gp_1_scale_slope}. Use \code{slope} in the shared control block
+to share an exponential slope across terms with the same covariate and
+reference. New rows require finite covariates, positive for power scaling. Recovered latent draws and \code{predict(..., return_w_samples = TRUE)}
 report the underlying process. Fitted and predicted means include the multiplier.
 }
 

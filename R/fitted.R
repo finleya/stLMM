@@ -89,7 +89,7 @@ fitted.stLMM <- function(object,
 
       term_mu <- w_i[recover_row, map, drop = FALSE]
       if(!is.null(term$scale_by)){
-        power <- term_power_draws(term, object, draw_index)
+        power <- term_scale_draws(term, object, draw_index)
         term_mu <- if(is.matrix(power)) term_mu * power else sweep(term_mu, 2L, power, `*`)
       }
 
