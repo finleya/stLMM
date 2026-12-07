@@ -3,7 +3,9 @@
 - `ar1(year, by = tree)` fits tree-specific trajectories with a shared stationary
   variance and lag-one correlation. Prediction draws within-tree bridges and
   forecasts on each tree’s time grid. `allow_new_levels = TRUE` permits joint
-  prediction for a new tree.
+  prediction for a new tree. Use `cov_params = "separate"` for tree-specific
+  variances and correlations, with optional named prior overrides. A new
+  tree then draws its covariance parameters from the term-wide priors.
 
 - Grouped IID terms now share covariance parameters across groups by default.
   Use `cov_params = "separate"` to reproduce earlier fits with group-specific

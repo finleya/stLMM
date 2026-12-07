@@ -876,54 +876,31 @@ void assemble_gp_block_into_M(SamplerState *s, TermState *term, GraphState *grap
 
 void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *graph)
 {
-  int node;
-  double phi, den, cdiagEnd, cdiagMid, coff, sigmaSqInv, diagVal;
-  double *Mx;
-
-  phi = term->cov->theta[0];
-  if(std::fabs(phi) >= 1.0)
-    Rf_error("assemble_ar1_block_into_M requires |phi| < 1");
-
-  Mx = (double*)s->M_lat->x;
-  sigmaSqInv = 1.0 / term->cov->sigmaSq;
-
-  if(term->nNode == 1){
-    Mx[term->ar1DiagCacheIdx[0]] += sigmaSqInv;
-    return;
-  }
-
-  if(graph->timeDelta){
-    // Initial stationary density, followed by (w_i - a*w_prev)^2 / v_i.
-    Mx[term->ar1DiagCacheIdx[0]] += sigmaSqInv;
-    for(node = 1; node < term->nNode; node++){
-      if(!ar1_has_transition(graph, node - 1)){
-        Mx[term->ar1DiagCacheIdx[node]] += sigmaSqInv;
-        continue;
+  double *Mx = (double*)s->M_lat->x;
+  for(int g = 0; g < graph->nSeries; g++){
+    const ProcessCovariance *cov = term->cov + (term->nCovSets == 1 ? 0 : g);
+    const double phi = cov->theta[0];
+    const double inverseVariance = 1.0 / cov->sigmaSq;
+    const int first = graph->seriesStart[g], end = graph->seriesStart[g + 1];
+    if(end - first == 1 || graph->timeDelta){
+      Mx[term->ar1DiagCacheIdx[first]] += inverseVariance;
+      for(int i = first + 1; i < end; i++){
+        const double a = std::pow(phi, graph->timeDelta[i - 1]);
+        const double prec = inverseVariance / ((1.0 - a) * (1.0 + a));
+        Mx[term->ar1DiagCacheIdx[i - 1]] += a * a * prec;
+        Mx[term->ar1DiagCacheIdx[i]] += prec;
+        Mx[term->ar1OffCacheIdx[i - 1]] -= a * prec;
       }
-      const double a = std::pow(phi, graph->timeDelta[node - 1]);
-      const double prec = sigmaSqInv / ((1.0 - a) * (1.0 + a));
-      Mx[term->ar1DiagCacheIdx[node - 1]] += a * a * prec;
-      Mx[term->ar1DiagCacheIdx[node]] += prec;
-      Mx[term->ar1OffCacheIdx[node - 1]] -= a * prec;
+    } else {
+      const double den = 1.0 - phi * phi;
+      const double diagEnd = 1.0 / den, diagMid = (1.0 + phi * phi) / den;
+      const double off = -phi / den;
+      for(int i = first; i < end; i++){
+        Mx[term->ar1DiagCacheIdx[i]] += inverseVariance * (i == first || i + 1 == end ? diagEnd : diagMid);
+        if(i + 1 < end) Mx[term->ar1OffCacheIdx[i]] += inverseVariance * off;
+      }
     }
-    return;
   }
-
-  den = 1.0 - phi * phi;
-  cdiagEnd = 1.0 / den;
-  cdiagMid = (1.0 + phi * phi) / den;
-  coff = -phi / den;
-
-  for(node = 0; node < term->nNode; node++){
-    bool left = node > 0 && ar1_has_transition(graph, node - 1);
-    bool right = node + 1 < term->nNode && ar1_has_transition(graph, node);
-    diagVal = left && right ? cdiagMid : (left || right ? cdiagEnd : 1.0);
-    Mx[term->ar1DiagCacheIdx[node]] += sigmaSqInv * diagVal;
-  }
-
-  for(node = 0; node < term->nNode - 1; node++)
-    if(ar1_has_transition(graph, node))
-      Mx[term->ar1OffCacheIdx[node]] += sigmaSqInv * coff;
 }
 
 void assemble_car_block_into_M(SamplerState *s, TermState *term, GraphState *graph)

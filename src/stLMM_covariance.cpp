@@ -644,17 +644,27 @@ double theta_log_jacobian(double x, double lower, double upper)
 
 static double ar1_logdet_precision(const GraphState *g, const TermState *term)
 {
-  const double phi = term->cov->theta[0];
-  double out = -g->nNode * std::log(term->cov->sigmaSq);
-  if(!g->timeDelta)
-    return out - (g->nNode - g->nSeries) * std::log1p(-phi * phi);
-
-  for(int i = 0; i < g->nNode - 1; i++){
-    if(!ar1_has_transition(g, i)) continue;
-    const double a = std::pow(phi, g->timeDelta[i]);
-    out -= std::log1p(-a * a);
+  double total = 0.0;
+  for(int k = 0; k < term->nCovSets; k++){
+    const ProcessCovariance *cov = term->cov + k;
+    const double phi = cov->theta[0];
+    const bool shared = term->nCovSets == 1;
+    const int first = shared ? 0 : g->seriesStart[k];
+    const int end = shared ? g->nNode : g->seriesStart[k + 1];
+    double out = -(end - first) * std::log(cov->sigmaSq);
+    if(!g->timeDelta){
+      const int transitions = end - first - (shared ? g->nSeries : 1);
+      out -= transitions * std::log1p(-phi * phi);
+    } else {
+      for(int i = first; i + 1 < end; i++){
+        if(!ar1_has_transition(g, i)) continue;
+        const double a = std::pow(phi, g->timeDelta[i]);
+        out -= std::log1p(-a * a);
+      }
+    }
+    total += out;
   }
-  return out;
+  return total;
 }
 
 double logdet_Qw_blocks(SamplerState *s)

@@ -1013,7 +1013,7 @@ build_existing_support_prediction_backend <- function(object,
           r <- r[is.na(map[r])]
           if(!length(r)) next
           times <- sort(unique(tt[r]))
-          new_values[[j]] <- list(nodes = fit, times = times)
+          new_values[[j]] <- list(group = parent[r[1L]], nodes = fit, times = times)
           new_id[r] <- offset + match(tt[r], times)
           offset <- offset + length(times)
         }
@@ -1400,20 +1400,45 @@ simulate_ar1_prediction_nodes <- function(object,
                                           new_values,
                                           w_samples_ordered = NULL){
 
-  sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  phi <- object$theta_samples[draw_index, process_covariance_columns(term, "phi")]
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
+  covariance <- function(set){
+    list(sigma_sq = process_sigma_sq_draws(object, set, draw_index),
+         phi = object$theta_samples[draw_index, process_covariance_columns(set, "phi")])
+  }
+  shared <- if(is.null(term$group_covariance)) covariance(term)
   if(is.null(graph$by))
-    return(simulate_ar1_path(sigma_sq, phi, graph$support, w_fit, new_values))
+    return(simulate_ar1_path(shared$sigma_sq, shared$phi, graph$support, w_fit, new_values))
 
   if(!length(new_values)) return(matrix(0, length(draw_index), 0L))
   paths <- lapply(new_values, function(series){
     fit <- series$nodes
-    simulate_ar1_path(sigma_sq, phi, graph$support[fit], w_fit[, fit, drop = FALSE], series$times)
+    pars <- shared
+    if(is.null(pars)){
+      pars <- if(length(fit)) covariance(term$group_covariance[[graph$group_index[fit[1L]]]]) else
+        new_ar1_covariance(term, series$group, length(draw_index), object$chain %||% 1L)
+    }
+    simulate_ar1_path(pars$sigma_sq, pars$phi, graph$support[fit], w_fit[, fit, drop = FALSE], series$times)
   })
   do.call(cbind, paths)
+}
+
+new_ar1_covariance <- function(term, group, n, chain){
+  draws <- list()
+  for(nm in c("sigma_sq", "phi")){
+    value <- term$new_group_fixed[[nm]]
+    if(!is.null(value)){
+      draws[[nm]] <- rep(if(length(value) == 1L) value else value[chain], n)
+    } else {
+      pr <- term$new_group_prior[[nm]]
+      if(is.null(pr))
+        stop("error: new AR1 group ", group, " needs a term-wide prior for ", term$name, "$", nm)
+      draws[[nm]] <- if(nm == "sigma_sq") prior_variance_draws(pr, n) else
+        stats::runif(n, pr$support[1L], pr$support[2L])
+    }
+  }
+  draws
 }
 
 simulate_ar1_path <- function(sigma_sq, phi, support, w_fit, new_values){
@@ -1814,7 +1839,7 @@ iid_prediction_rows <- function(term, dat, allow_new_levels = FALSE){
   which(parent == term$by_level)
 }
 
-iid_prior_variance_draws <- function(pr, n){
+prior_variance_draws <- function(pr, n){
   p <- pr$parameters
   switch(pr$family,
          ig = 1 / stats::rgamma(n, p[1], rate = p[2]),
@@ -1897,7 +1922,7 @@ add_new_iid_prediction <- function(mu, object, newdata, draw_index){
         if(length(value) > 1L) value <- value[object$chain]
         rep(value, length(draw_index))
       } else {
-        iid_prior_variance_draws(term$new_parent_prior, length(draw_index))
+        prior_variance_draws(term$new_parent_prior, length(draw_index))
       }
       for(s in seq_along(draw_index)){
         b <- stats::rnorm(length(new_levels), sd = sqrt(variance[s]))

@@ -8,6 +8,7 @@ process_covariance_columns <- function(term, parameters){
 }
 
 process_covariance_sample_names <- function(terms){
+  terms <- unlist(lapply(terms, function(term) term$group_covariance %||% list(term)), recursive = FALSE)
   index <- vapply(terms, function(term) term$covariance_set$index, integer(1))
   terms <- terms[order(index)]
   list(sigma_sq = vapply(terms, process_covariance_columns, character(1),

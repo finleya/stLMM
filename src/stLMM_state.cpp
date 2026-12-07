@@ -117,6 +117,12 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
         g->nSeries = g->ar1Group[i];
       }
     }
+    g->seriesStart = (int*)R_alloc(g->nSeries + 1, sizeof(int));
+    g->seriesStart[0] = 0;
+    for(i = 1; g->ar1Group && i < g->nNode; i++)
+      if(g->ar1Group[i] != g->ar1Group[i - 1])
+        g->seriesStart[g->ar1Group[i] - 1] = i;
+    g->seriesStart[g->nSeries] = g->nNode;
     time_delta_r = getListElement(graph_r, "time_delta");
     if(time_delta_r == R_NilValue)
       Rf_error("refit this ordered-support AR1 model before using elapsed time");
@@ -286,15 +292,68 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
   }
 }
 
+static void init_process_variance(ProcessCovariance *cov, SEXP controls)
+{
+  SEXP sigma_start_r, sigma_tune_r, sigma_ig_r, sigma_prior_r;
+  double sigmaShape = 2.0, sigmaScale = 1.0;
+  cov->sigmaSq = 1.0;
+  cov->sigmaSqTune = 0.1;
+  /* sigmaSq controls */
+  sigma_start_r = getListElement(controls, "sigma_sq_starting");
+  sigma_tune_r  = getListElement(controls, "sigma_sq_tuning");
+  sigma_ig_r    = getListElement(controls, "sigma_sq_IG");
+  sigma_prior_r = getListElement(controls, "sigma_sq_prior");
+
+  if(sigma_start_r != R_NilValue)
+    cov->sigmaSq = as_real_scalar_strict(sigma_start_r, "term$sigma_sq_starting");
+  if(!(cov->sigmaSq > 0.0))
+    Rf_error("term$sigma_sq_starting must be positive");
+
+  if(sigma_tune_r != R_NilValue)
+    cov->sigmaSqTune = as_real_scalar_strict(sigma_tune_r, "term$sigma_sq_tuning");
+  if(cov->sigmaSqTune < 0.0)
+    Rf_error("term$sigma_sq_tuning must be nonnegative");
+
+  if(sigma_ig_r != R_NilValue){
+    if(TYPEOF(sigma_ig_r) != REALSXP || LENGTH(sigma_ig_r) != 2)
+      Rf_error("term$sigma_sq_IG malformed");
+    sigmaShape = REAL(sigma_ig_r)[0];
+    sigmaScale = REAL(sigma_ig_r)[1];
+  }
+  if(!(sigmaShape > 0.0 && sigmaScale > 0.0))
+    Rf_error("term$sigma_sq_IG parameters must be positive");
+  cov->sigmaSqPrior = parse_prior_spec(sigma_prior_r, "term$sigma_sq_prior",
+                                        PRIOR_IG, sigmaShape, sigmaScale);
+}
+
+static void init_ar1_correlation(ProcessCovariance *cov, SEXP controls)
+{
+  cov->thetaDim = 1;
+  cov->theta = (double*)R_alloc(1, sizeof(double));
+  cov->thetaTune = (double*)R_alloc(1, sizeof(double));
+  SEXP bounds = getListElement(controls, "theta_bounds");
+  require_matrix_real(bounds, 1, 2, "AR1 correlation bounds");
+  cov->thetaLower = REAL(bounds);
+  cov->thetaUpper = REAL(bounds) + 1;
+  cov->theta[0] = as_real_scalar_strict(getListElement(controls, "theta_starting"), "term$theta_starting");
+  cov->thetaTune[0] = as_real_scalar_strict(getListElement(controls, "theta_tuning"), "term$theta_tuning");
+  cov->thetaPrior = (PriorSpec*)R_alloc(1, sizeof(PriorSpec));
+  cov->thetaPrior[0] = parse_prior_spec(getListElement(controls, "theta_prior"), "term$theta_prior",
+                                       PRIOR_UNIFORM, 0.0, 0.0);
+  if(!(std::fabs(cov->theta[0]) < 1.0))
+    Rf_error("AR1 phi must lie in (-1,1)");
+  if(cov->thetaTune[0] > 0.0 &&
+     !(cov->thetaLower[0] < cov->theta[0] && cov->theta[0] < cov->thetaUpper[0]))
+    Rf_error("term$theta_starting must lie strictly inside bounds for ar1 term");
+}
+
 static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov, GraphState *graphs, int nGraphs, SEXP term_r, int n)
 {
   SEXP map_r, obsIndx_r, node_nobs_r, obsLU_r, x_r;
-  SEXP sigma_start_r, sigma_tune_r, sigma_ig_r, sigma_prior_r;
   SEXP theta_start_r, theta_tune_r, theta_bounds_r, theta_bounds_dim_r;
   SEXP theta_prior_r, theta_prior_dim_r;
   const char *termTypeName, *covModelName;
   GraphState *g;
-  double sigmaShape = 2.0, sigmaScale = 1.0;
   int *obsLU;
   int i;
 
@@ -327,9 +386,6 @@ static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov
   
   if(term->nNode != g->nNode)
     Rf_error("term$n_node does not match linked graph node count");
-
-  cov->sigmaSq = 1.0;
-  cov->sigmaSqTune = 0.1;
 
   /* indexing */
   map_r = getListElement(term_r, "map");
@@ -380,32 +436,9 @@ static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov
   for(i = 0; i < n; i++)
     term->scale[i] = (term->x != NULL) ? term->x[i] : 1.0;
 
-  /* sigmaSq controls */
-  sigma_start_r = getListElement(term_r, "sigma_sq_starting");
-  sigma_tune_r  = getListElement(term_r, "sigma_sq_tuning");
-  sigma_ig_r    = getListElement(term_r, "sigma_sq_IG");
-  sigma_prior_r = getListElement(term_r, "sigma_sq_prior");
-
-  if(sigma_start_r != R_NilValue)
-    cov->sigmaSq = as_real_scalar_strict(sigma_start_r, "term$sigma_sq_starting");
-  if(!(cov->sigmaSq > 0.0))
-    Rf_error("term$sigma_sq_starting must be positive");
-
-  if(sigma_tune_r != R_NilValue)
-    cov->sigmaSqTune = as_real_scalar_strict(sigma_tune_r, "term$sigma_sq_tuning");
-  if(cov->sigmaSqTune < 0.0)
-    Rf_error("term$sigma_sq_tuning must be nonnegative");
-
-  if(sigma_ig_r != R_NilValue){
-    if(TYPEOF(sigma_ig_r) != REALSXP || LENGTH(sigma_ig_r) != 2)
-      Rf_error("term$sigma_sq_IG malformed");
-    sigmaShape = REAL(sigma_ig_r)[0];
-    sigmaScale = REAL(sigma_ig_r)[1];
-  }
-  if(!(sigmaShape > 0.0 && sigmaScale > 0.0))
-    Rf_error("term$sigma_sq_IG parameters must be positive");
-  cov->sigmaSqPrior = parse_prior_spec(sigma_prior_r, "term$sigma_sq_prior",
-                                        PRIOR_IG, sigmaShape, sigmaScale);
+  SEXP groups = getListElement(term_r, "group_covariance");
+  SEXP controls = groups == R_NilValue ? term_r : VECTOR_ELT(groups, 0);
+  init_process_variance(cov, controls);
 
   /* NNGP and GP share the same correlation-model / theta parsing */
   if(g->type == GRAPH_NNGP || g->type == GRAPH_GP){
@@ -504,40 +537,8 @@ static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov
 
   } else if(g->type == GRAPH_AR1){
 
-    theta_start_r  = getListElement(term_r, "theta_starting");
-    theta_tune_r   = getListElement(term_r, "theta_tuning");
-    theta_bounds_r = getListElement(term_r, "theta_bounds");
-    theta_prior_r  = getListElement(term_r, "theta_prior");
-
     term->covModelIndex = -1;
-    cov->thetaDim = 1;
-    term->distanceMode = 0;
-
-    cov->theta = (double*)R_alloc(1, sizeof(double));
-    cov->thetaTune = (double*)R_alloc(1, sizeof(double));
-    cov->thetaLower = (double*)R_alloc(1, sizeof(double));
-    cov->thetaUpper = (double*)R_alloc(1, sizeof(double));
-    cov->thetaPrior = (PriorSpec*)R_alloc(1, sizeof(PriorSpec));
-
-    cov->theta[0] = as_real_scalar_strict(theta_start_r, "term$theta_starting");
-    cov->thetaTune[0] = as_real_scalar_strict(theta_tune_r, "term$theta_tuning");
-
-    if(theta_bounds_r == R_NilValue || TYPEOF(theta_bounds_r) != REALSXP)
-      Rf_error("term$theta_bounds malformed for ar1 term");
-    theta_bounds_dim_r = Rf_getAttrib(theta_bounds_r, R_DimSymbol);
-    if(theta_bounds_dim_r == R_NilValue || TYPEOF(theta_bounds_dim_r) != INTSXP || LENGTH(theta_bounds_dim_r) != 2)
-      Rf_error("term$theta_bounds must be a matrix for ar1 term");
-    if(INTEGER(theta_bounds_dim_r)[0] != 1 || INTEGER(theta_bounds_dim_r)[1] != 2)
-      Rf_error("term$theta_bounds has wrong dimensions for ar1 term");
-
-    cov->thetaLower[0] = REAL(theta_bounds_r)[0];
-    cov->thetaUpper[0] = REAL(theta_bounds_r)[1];
-    cov->thetaPrior[0] = parse_prior_spec(theta_prior_r, "term$theta_prior",
-                                           PRIOR_UNIFORM, 0.0, 0.0);
-
-    if(cov->thetaTune[0] > 0.0 &&
-       !(cov->thetaLower[0] < cov->theta[0] && cov->theta[0] < cov->thetaUpper[0]))
-      Rf_error("term$theta_starting must lie strictly inside bounds for ar1 term");
+    init_ar1_correlation(cov, controls);
   }
   else if(g->type == GRAPH_CAR || g->type == GRAPH_DAGAR){
     theta_start_r  = getListElement(term_r, "theta_starting");
@@ -1526,7 +1527,13 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
 
   s->graphs = (GraphState*)R_alloc(s->nGraphs, sizeof(GraphState));
   s->terms = (TermState*)R_alloc(s->nTerms, sizeof(TermState));
-  s->nCovSets = s->nTerms;
+  s->nCovSets = 0;
+  for(i = 0; i < s->nTerms; i++){
+    SEXP groups = getListElement(VECTOR_ELT(terms_r, i), "group_covariance");
+    if(groups != R_NilValue && (TYPEOF(groups) != VECSXP || LENGTH(groups) == 0))
+      Rf_error("malformed group covariance sets");
+    s->nCovSets += groups == R_NilValue ? 1 : LENGTH(groups);
+  }
   s->covSets = (ProcessCovariance*)R_alloc(s->nCovSets, sizeof(ProcessCovariance));
   std::memset(s->covSets, 0, s->nCovSets * sizeof(ProcessCovariance));
   s->nThetaTotal = 0;
@@ -1544,17 +1551,33 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
   
   for(i = 0; i < s->nTerms; i++){
     SEXP term_r = VECTOR_ELT(terms_r, i);
-    SEXP set = getListElement(term_r, "covariance_set");
-    // Older saved backends stored sets in formula order.
-    int index = set == R_NilValue ? i : as_int_scalar(getListElement(set, "index"), "covariance set index") - 1;
-    if(index < 0 || index >= s->nCovSets || s->covSets[index].name != NULL)
-      Rf_error("invalid or duplicate process covariance set index");
-    ProcessCovariance *cov = s->covSets + index;
+    SEXP groups = getListElement(term_r, "group_covariance");
+    int count = groups == R_NilValue ? 1 : LENGTH(groups);
     TermState *term = s->terms + i;
-    init_term_state_from_backend(term, cov, s->graphs, s->nGraphs, term_r, s->n);
-    cov->index = index;
-    cov->termIndex = i;
-    cov->name = set == R_NilValue ? term->name : as_char_scalar(getListElement(set, "name"), "covariance set name");
+    for(int j = 0; j < count; j++){
+      SEXP controls = groups == R_NilValue ? term_r : VECTOR_ELT(groups, j);
+      SEXP set = getListElement(controls, "covariance_set");
+      // Older saved fits stored one set per term in formula order.
+      int column = set == R_NilValue ? i + 1 : as_int_scalar(getListElement(set, "index"), "covariance set index");
+      if(column <= 0 || column > s->nCovSets || s->covSets[column - 1].name != NULL)
+        Rf_error("invalid or duplicate process covariance set index");
+      ProcessCovariance *cov = s->covSets + column - 1;
+      if(j == 0){
+        init_term_state_from_backend(term, cov, s->graphs, s->nGraphs, term_r, s->n);
+        term->nCovSets = count;
+        const GraphState *g = s->graphs + term->graphIndex;
+        if(groups != R_NilValue && (g->type != GRAPH_AR1 || !g->ar1Group || count != g->nSeries))
+          Rf_error("group covariance sets must match the AR1 series");
+      } else {
+        if(column - 1 != term->cov->index + j)
+          Rf_error("group covariance sets must occupy consecutive columns");
+        init_process_variance(cov, controls);
+        init_ar1_correlation(cov, controls);
+      }
+      cov->index = column - 1;
+      cov->termIndex = i;
+      cov->name = set == R_NilValue ? term->name : as_char_scalar(getListElement(set, "name"), "covariance set name");
+    }
     SEXP ratio = getListElement(VECTOR_ELT(terms_r, i), "power_log_ratio");
     if(ratio != R_NilValue){
       term->powerIndex = as_int_scalar(getListElement(VECTOR_ELT(terms_r, i), "power_index"), "term power index") - 1;

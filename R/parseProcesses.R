@@ -459,8 +459,9 @@ build_ar1_components <- function(spec, data, warn = TRUE){
   bad <- setdiff(names(spec$params), c("by", "cov_params"))
   if(length(bad)) stop("error: unknown ar1() parameter: ", paste(bad, collapse = ", "))
   if(!is.null(spec$params$cov_params) && is.null(by)) stop("error: ar1() cov_params requires by")
-  if(!identical(spec$params$cov_params %||% "shared", "shared"))
-    stop('error: grouped ar1() currently supports cov_params = "shared"')
+  mode <- spec$params$cov_params %||% "shared"
+  if(!is.character(mode) || length(mode) != 1L || !mode %in% c("shared", "separate"))
+    stop('error: ar1() cov_params must be "shared" or "separate"')
 
   if(is.null(by)){
     support <- sort(unique(tt))
@@ -981,6 +982,8 @@ build_process_components <- function(formula,
     if(!is.null(spec$scale_expr))
       comp$term$scale_by <- eval_term_scale(spec$scale_expr, environment(formula))
 
+    if(spec$fun == "ar1" && !is.null(comp$graph$by))
+      comp$term$cov_params <- spec$params$cov_params %||% "shared"
     terms_out[[i]] <- comp$term
     terms_out[[i]]$graph_id <- gid
     terms_out[[i]]$term_id <- names(terms_out)[i]

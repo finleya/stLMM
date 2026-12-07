@@ -1150,6 +1150,7 @@ int cov_params_block_mh_collapsed_step(SamplerState *s, CovProposalBlock *block,
   for(i = 0; i < s->nTerms; i++){
     TermState *term = s->terms + i;
     GraphState *g = s->graphs + term->graphIndex;
+    if(g->type != GRAPH_GP && g->type != GRAPH_NNGP) continue;
     ProcessCovariance candidate = *term->cov;
     candidate.sigmaSq = p->sigmaSq[candidate.index];
     candidate.theta = p->theta[candidate.index];
@@ -1745,9 +1746,19 @@ SEXP list_F_by_term(SamplerState *s)
   return out;
 }
 
-static void cov_param_label(SamplerState *s, CovProposalState *p, int idx, char *label, size_t labelSize)
+static SEXP cov_param_label(SamplerState *s, CovProposalState *p, int idx)
 {
   int t, j;
+  char local[256];
+  char *label = local;
+  size_t labelSize = sizeof(local);
+  if(p->paramType[idx] == 1 || p->paramType[idx] == 2){
+    size_t required = std::strlen(s->covSets[p->paramOwner[idx]].name) + 32;
+    if(required > labelSize){
+      labelSize = required;
+      label = R_alloc(labelSize, 1);
+    }
+  }
 
   if(p->paramType[idx] == 0){
     std::snprintf(label, labelSize, "log(tau_sq)");
@@ -1782,6 +1793,7 @@ static void cov_param_label(SamplerState *s, CovProposalState *p, int idx, char 
   } else {
     std::snprintf(label, labelSize, "unknown_%d", idx + 1);
   }
+  return Rf_mkChar(label);
 }
 
 SEXP build_adaptive_metropolis_blocks_object(SamplerState *s)
@@ -1789,7 +1801,7 @@ SEXP build_adaptive_metropolis_blocks_object(SamplerState *s)
   CovProposalState *p;
   SEXP out, block_r, names, labels_r, idx_r, eta_r, batch_r, scale_r;
   int b, i, nHistory, gi;
-  char label[256], blockName[64];
+  char blockName[64];
 
   p = &s->covProp;
   PROTECT(out = Rf_allocVector(VECSXP, p->nBlocks));
@@ -1813,8 +1825,7 @@ SEXP build_adaptive_metropolis_blocks_object(SamplerState *s)
       gi = blk->paramIndex[i];
       INTEGER(idx_r)[i] = gi + 1;
       REAL(eta_r)[i] = blk->eta[i];
-      cov_param_label(s, p, gi, label, sizeof(label));
-      SET_STRING_ELT(labels_r, i, Rf_mkChar(label));
+      SET_STRING_ELT(labels_r, i, cov_param_label(s, p, gi));
     }
     Rf_namesgets(eta_r, labels_r);
     for(i = 0; i < nHistory; i++){
@@ -1857,7 +1868,6 @@ SEXP build_adaptive_metropolis_object(SamplerState *s)
   SEXP warmup_start_cov_r, warmup_end_cov_r, warmup_batch_accept_r, warmup_scale_history_r, warmup_target_r;
   SEXP blocks_r;
   int i, t, j, nHistory, nWarmupHistory;
-  char label[256];
   const char *warmupReason;
 
   p = &s->covProp;
@@ -1909,8 +1919,7 @@ SEXP build_adaptive_metropolis_object(SamplerState *s)
     REAL(eta_r)[i] = p->eta[i];
     REAL(warmup_start_eta_r)[i] = NA_REAL;
     REAL(warmup_end_eta_r)[i] = NA_REAL;
-    cov_param_label(s, p, i, label, sizeof(label));
-    SET_STRING_ELT(label_r, i, Rf_mkChar(label));
+    SET_STRING_ELT(label_r, i, cov_param_label(s, p, i));
   }
   for(i = 0; i < p->dim * p->dim; i++){
     REAL(warmup_start_cov_r)[i] = 0.0;
@@ -2785,12 +2794,21 @@ void print_term_description(SEXP td_r)
       Rprintf("    unique time points: %d\n",
               INTEGER(getListElement(term_i, "unique_count"))[0]);
 
-    Rprintf("    sigma^2 current: %.6g\n", REAL(getListElement(sigma_r, "current"))[0]);
-    Rprintf("    sigma^2 tuning: %.6g\n", REAL(getListElement(sigma_r, "tuning"))[0]);
-    {
-      SEXP hp = getListElement(sigma_r, "prior_hyperparameters");
-      Rprintf("    sigma^2 prior: inverse-gamma(shape=%.6g, scale=%.6g)\n",
-              REAL(hp)[0], REAL(hp)[1]);
+    SEXP groups = getListElement(term_i, "group_covariance");
+    if(groups != R_NilValue){
+      SEXP names = Rf_getAttrib(groups, R_NamesSymbol);
+      for(int k = 0; k < LENGTH(groups); k++){
+        const double *v = REAL(VECTOR_ELT(groups, k));
+        Rprintf("    %s: sigma^2=%.6g, phi=%.6g\n", CHAR(STRING_ELT(names, k)), v[0], v[1]);
+      }
+    } else {
+      Rprintf("    sigma^2 current: %.6g\n", REAL(getListElement(sigma_r, "current"))[0]);
+      Rprintf("    sigma^2 tuning: %.6g\n", REAL(getListElement(sigma_r, "tuning"))[0]);
+      {
+        SEXP hp = getListElement(sigma_r, "prior_hyperparameters");
+        Rprintf("    sigma^2 prior: inverse-gamma(shape=%.6g, scale=%.6g)\n",
+                REAL(hp)[0], REAL(hp)[1]);
+      }
     }
 
     if(theta_r != R_NilValue && LENGTH(theta_r) > 0){
@@ -2972,7 +2990,16 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
 
     setListElementByName(term_r, "q_lat", Rf_ScalarInteger(s->terms[t].qLat));
     setListElementByName(term_r, "w_offset", Rf_ScalarInteger(s->terms[t].wOffset + 1));
-    setListElementByName(sigma_r, "current", Rf_ScalarReal(s->terms[t].cov->sigmaSq));
+    SEXP groups = getListElement(term_r, "group_covariance");
+    if(groups == R_NilValue){
+      setListElementByName(sigma_r, "current", Rf_ScalarReal(s->terms[t].cov->sigmaSq));
+    } else {
+      for(int j = 0; j < s->terms[t].nCovSets; j++){
+        SEXP values = VECTOR_ELT(groups, j);
+        REAL(values)[0] = s->terms[t].cov[j].sigmaSq;
+        REAL(values)[1] = s->terms[t].cov[j].theta[0];
+      }
+    }
     setListElementByName(diag_r, "prior_precision_nnz", Rf_ScalarInteger(term_prior_block_nnz(s->terms + t, g)));
 
     if((g->type == GRAPH_NNGP || g->type == GRAPH_DAGAR || g->type == GRAPH_DAGAR_TIME) && g->nNode > 0){

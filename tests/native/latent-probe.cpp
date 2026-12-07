@@ -190,6 +190,19 @@ extern "C" SEXP stLMM_latent_probe(SEXP backend, SEXP ndraw_r)
   assemble_M_lat_numeric(&s);
   if(!M_cholmod_factorize(s.M_lat, s.M_lat_fac, &s.cm)) Rf_error("probe factor failed");
 
+  // For a rollback reference, inspect the state immediately after one
+  // rejected block. Let the caller retry from its known state on acceptance.
+  if(Rf_asLogical(getListElement(backend, "probe_rejection")) == TRUE){
+    init_cov_proposal_state(&s);
+    GetRNGstate();
+    int accepted = cov_params_block_mh_collapsed_step(&s, s.covProp.blocks, s.y);
+    PutRNGstate();
+    if(accepted){
+      free_sampler_state(&s);
+      return R_NilValue;
+    }
+  }
+
   PROTECT(out = Rf_allocVector(VECSXP, 9)); np++;
   PROTECT(names = Rf_allocVector(STRSXP, 9)); np++;
   PROTECT(H = Rf_allocMatrix(REALSXP, s.n, s.qLatSystem)); np++;

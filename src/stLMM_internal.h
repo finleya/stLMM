@@ -91,6 +91,7 @@ typedef struct {
   int carModel;
   double *timeDelta;
   const int *ar1Group;
+  int *seriesStart;  // boundaries of consecutive AR(1) trajectories
   int nSeries;
 
   int dim;
@@ -142,6 +143,7 @@ typedef struct {
   int wOffset;
 
   ProcessCovariance *cov;
+  int nCovSets;  // contiguous sets in group order, or one shared set
   int covModelIndex;
   corFunPtr corFun;
   int distanceMode;

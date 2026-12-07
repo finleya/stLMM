@@ -863,7 +863,7 @@ stLMM <- function(formula, data = parent.frame(),
     ## Parse user controls for one process term using only the
     ## current term-keyed interface, e.g.
     ##   starting = list(nngp_1 = c(sigma_sq = 2, phi = 6))
-    resolve_process_controls <- function(term, starting, tuning, priors){
+    resolve_process_controls <- function(term, starting, tuning, prior_block, group = NULL){
 
         term_name <- term$name %||% term$label
         theta_info <- if(term$term_type %in% c("nngp", "gp", "ar1", "car", "car_time", "dagar", "dagar_time")) default_theta_names_types(term) else list(names = character(0), types = integer(0))
@@ -877,7 +877,7 @@ stLMM <- function(formula, data = parent.frame(),
 
         start_block <- normalize_param_block(get_term_block(starting, term), start_where)
         tune_block  <- normalize_param_block(get_term_block(tuning, term), tune_where)
-        prior_block <- normalize_param_block(get_term_block(priors, term), prior_where)
+        if(!is.null(group)) prior_where <- paste0(prior_where, "$by$", group)
 
         if(!is.null(term$scale_by)){
             field <- paste0("scale_", scale_parameter_name(term$scale_by))
@@ -1679,6 +1679,7 @@ stLMM <- function(formula, data = parent.frame(),
 
     ## assign graph indices and term-level parameter metadata
     graph_names <- names(graphs)
+    next_set <- 1L
     
     for(i in seq_along(terms)){
         gid <- terms[[i]]$graph_id
@@ -1688,28 +1689,62 @@ stLMM <- function(formula, data = parent.frame(),
             stop("error: graph_id '", gid, "' not found")
         
         terms[[i]]$graph_index <- as.integer(gi)
-        terms[[i]]$covariance_set <- list(index = i, name = terms[[i]]$name)
-
-        ctrl <- resolve_process_controls(
-            term = terms[[i]],
-            starting = starting,
-            tuning = tuning,
-            priors = priors
-        )
-
-        terms[[i]]$sigma_sq_starting <- ctrl$sigma_sq_starting
-        terms[[i]]$sigma_sq_tuning   <- ctrl$sigma_sq_tuning
-        terms[[i]]$sigma_sq_IG       <- ctrl$sigma_sq_IG
-        terms[[i]]$sigma_sq_prior    <- ctrl$sigma_sq_prior
-
-        if(!is.null(ctrl$theta_starting)){
-            terms[[i]]$theta_starting <- ctrl$theta_starting
-            terms[[i]]$theta_tuning   <- ctrl$theta_tuning
-            terms[[i]]$theta_names    <- ctrl$theta_names
-            terms[[i]]$theta_bounds   <- ctrl$theta_bounds
-            terms[[i]]$theta_prior    <- ctrl$theta_prior
+        term <- terms[[i]]
+        graph <- graphs[[gi]]
+        where <- paste0("priors$", term$name)
+        prior <- normalize_param_block(get_term_block(priors, term), where)
+        overrides <- prior[["by"]]
+        if(!identical(term$cov_params, "separate")){
+            if(!is.null(overrides))
+                stop("error: ", where, '$by requires cov_params = "separate"')
+            ctrl <- resolve_process_controls(term, starting, tuning, prior)
+            term[names(ctrl)] <- ctrl
+            term$covariance_set <- list(index = next_set, name = term$name)
+            next_set <- next_set + 1L
+        } else {
+            levels <- graph$by_levels
+            prior$by <- NULL
+            if(!is.null(overrides)){
+                groups <- names(overrides)
+                if(!is.list(overrides) || is.null(groups) || anyNA(groups) || any(!nzchar(groups)) ||
+                   anyDuplicated(groups) || any(!groups %in% levels))
+                    stop("error: ", where, "$by must name distinct fitted groups")
+            }
+            # A new group's distribution uses the term-wide prior, even when
+            # all fitted groups override it.
+            if(!is.null(prior$sigma_sq)) validate_variance_prior(prior$sigma_sq, where)
+            if(!is.null(prior$phi)) validate_theta_prior(prior$phi, "phi", 3L, term, where)
+            term$new_group_prior <- prior[intersect(names(prior), c("sigma_sq", "phi"))]
+            sets <- vector("list", length(levels))
+            for(j in seq_along(levels)){
+                group <- levels[j]
+                entry <- normalize_param_block(overrides[[group]], paste0(where, "$by$", group))
+                if(anyDuplicated(names(entry)) || any(!names(entry) %in% c("sigma_sq", "phi")))
+                    stop("error: ", where, "$by$", group, " accepts sigma_sq and phi")
+                resolved <- prior
+                resolved[names(entry)] <- entry
+                ctrl <- resolve_process_controls(term, starting, tuning, resolved, group)
+                label <- paste0(term$name, "[", graph$by, "=", encodeString(group, quote = '"'), "]")
+                ctrl$covariance_set <- list(index = next_set, name = label)
+                sets[[j]] <- ctrl
+                next_set <- next_set + 1L
+            }
+            term$group_covariance <- stats::setNames(sets, levels)
+            start <- normalize_param_block(get_term_block(starting, term), paste0("starting$", term$name))
+            # Zero tuning also fixes a parameter. A group-specific prior
+            # midpoint is only applicable to its own fitted group.
+            for(nm in c("sigma_sq", "phi")){
+                step <- if(nm == "sigma_sq") sets[[1L]]$sigma_sq_tuning else sets[[1L]]$theta_tuning
+                if(step > 0) next
+                value <- start[[nm]]
+                if(is_fixed_parameter(value)) value <- value$value
+                if(is.null(value) && nm == "sigma_sq") value <- 1
+                if(is.null(value) && !is.null(prior[[nm]])) value <- mean(prior[[nm]]$support)
+                term$new_group_fixed[[nm]] <- value
+            }
         }
-        
+        terms[[i]] <- term
+
         ## enforce integer storage where needed
         ## NOTE:
         ##   - graph$nnIndx and graph$nnIndxLU are already 0-based for direct C use
@@ -1748,6 +1783,18 @@ stLMM <- function(formula, data = parent.frame(),
             free_variance <- tau_sq_tuning > 0
         } else {
             term <- terms[[match(owner, names(proc_specs))]]
+            if(length(term$group_covariance)){
+                g <- graphs[[term$graph_index]]$group_index[term$map[observed_index]]
+                active <- if(is.null(term$x)) rep(TRUE, length(g)) else term$x[observed_index] != 0
+                within_group <- split(ratio[active], g[active])
+                for(group in names(within_group)){
+                    values <- within_group[[group]]
+                    known <- term$group_covariance[[as.integer(group)]]$sigma_sq_tuning == 0
+                    if(length(unique(values)) > 1L || (known && any(values != 0)))
+                        informative[[key]] <- TRUE
+                }
+                next
+            }
             free_variance <- term$sigma_sq_tuning > 0
             if(!is.null(term$x)) ratio <- ratio[term$x[observed_index] != 0]
         }
@@ -2021,7 +2068,14 @@ stLMM <- function(formula, data = parent.frame(),
             if(type_i == "ar1" && !is.null(graph_i$by)){
                 process_term_description[[i]]$by <- graph_i$by
                 process_term_description[[i]]$by_levels <- graph_i$by_levels
-                process_term_description[[i]]$cov_params <- "shared"
+                process_term_description[[i]]$cov_params <- terms[[i]]$cov_params
+                if(length(terms[[i]]$group_covariance)){
+                    desc <- process_term_description[[i]]
+                    desc$sigma_sq <- desc$theta <- NULL
+                    desc$group_covariance <- lapply(terms[[i]]$group_covariance, function(set)
+                        c(sigma_sq = set$sigma_sq_starting, phi = set$theta_starting))
+                    process_term_description[[i]] <- desc
+                }
             }
         }
         names(process_term_description) <- vapply(process_term_description, `[[`, character(1), "name")
@@ -2232,6 +2286,30 @@ stLMM <- function(formula, data = parent.frame(),
         normalize_param_block(block, paste0("starting$", term$name))
     }
 
+    chain_process_controls <- function(set, block, chain, name){
+        if(!is.null(block) && "sigma_sq" %in% names(block))
+            set$sigma_sq_starting <- chain_value(block[["sigma_sq"]], chain, chains, paste0(name, "$sigma_sq"), positive = TRUE)
+        else if(chains > 1L && set$sigma_sq_tuning > 0)
+            set$sigma_sq_starting <- log_jitter(set$sigma_sq_starting, chain_control$dispersion)
+
+        theta_names_i <- set$theta_names %||% character(0)
+        if(length(theta_names_i)){
+            for(j in seq_along(theta_names_i)){
+                nm <- theta_names_i[j]
+                bounds <- set$theta_bounds[j, ]
+                if(!is.null(block) && nm %in% names(block)){
+                    set$theta_starting[j] <- chain_value(
+                        block[[nm]], chain, chains, paste0(name, "$", nm),
+                        lower = bounds[1], upper = bounds[2]
+                    )
+                } else if(chains > 1L && set$theta_tuning[j] > 0) {
+                    set$theta_starting[j] <- bounded_jitter(bounds[1], bounds[2])
+                }
+            }
+        }
+        set
+    }
+
     build_chain_backend <- function(chain){
         b <- backend
         if(estimate_size){
@@ -2280,25 +2358,12 @@ stLMM <- function(formula, data = parent.frame(),
         for(i in seq_along(b$process_terms)){
             term <- b$process_terms[[i]]
             block <- process_start_block(starting, term)
-            if(!is.null(block) && "sigma_sq" %in% names(block))
-                b$process_terms[[i]]$sigma_sq_starting <- chain_value(block[["sigma_sq"]], chain, chains, paste0(term$name, "$sigma_sq"), positive = TRUE)
-            else if(chains > 1L && term$sigma_sq_tuning > 0)
-                b$process_terms[[i]]$sigma_sq_starting <- log_jitter(term$sigma_sq_starting, chain_control$dispersion)
-
-            theta_names_i <- term$theta_names %||% character(0)
-            if(length(theta_names_i)){
-                for(j in seq_along(theta_names_i)){
-                    nm <- theta_names_i[j]
-                    bounds <- term$theta_bounds[j, ]
-                    if(!is.null(block) && nm %in% names(block)){
-                        b$process_terms[[i]]$theta_starting[j] <- chain_value(
-                            block[[nm]], chain, chains, paste0(term$name, "$", nm),
-                            lower = bounds[1], upper = bounds[2]
-                        )
-                    } else if(chains > 1L && term$theta_tuning[j] > 0) {
-                        b$process_terms[[i]]$theta_starting[j] <- bounded_jitter(bounds[1], bounds[2])
-                    }
-                }
+            if(length(term$group_covariance)){
+                term$group_covariance <- lapply(term$group_covariance, chain_process_controls,
+                                                block = block, chain = chain, name = term$name)
+                b$process_terms[[i]] <- term
+            } else {
+                b$process_terms[[i]] <- chain_process_controls(term, block, chain, term$name)
             }
         }
         b$process_terms_obs <- lapply(b$process_terms, subset_process_term_observed, observed_index = observed_index)

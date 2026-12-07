@@ -147,8 +147,17 @@ Missing intermediate times contribute their elapsed lag to the correlation.
 Use \code{ar1(year, by = tree)} for independent trajectories conditional on
 one shared stationary variance and lag-one correlation. Each tree has its
 own integer time grid. Repeated observations of a tree in the same year share
-one latent state. \code{cov_params = "shared"} is the supported grouping mode.
-Set priors under the formula term name, for example \code{priors$ar1_1}.
+one latent state. The default is \code{cov_params = "shared"}.
+Use \code{ar1(year, by = tree, cov_params = "separate")} to estimate a
+stationary variance and lag-one correlation for each tree. Set term-wide
+priors under \code{priors$ar1_1}. For example,
+\code{list(sigma_sq = ig(3, 1), phi = uniform(-.9, .9),
+by = list(oak = list(phi = uniform(.1, .8))))} gives tree \code{oak}
+its own correlation prior. Each free parameter requires a prior applicable
+to its group. Term-wide \code{fixed()} values apply to every group.
+Separate draws use names such as \code{ar1_1[tree="oak"]_phi}.
+With \code{metropolis = "by_term"}, all free covariance parameters of this
+term are proposed together.
 A formula may include both \code{ar1(year)} and \code{ar1(year, by = tree)}
 to model a common year effect and tree-specific temporal deviations.
 

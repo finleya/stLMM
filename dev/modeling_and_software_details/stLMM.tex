@@ -524,9 +524,21 @@ a contiguous range of nodes with its own initial stationary density. Its
 precision and log determinant follow Equation~\eqref{eq:logdet-ar1} on its
 own grid. For $q$ nodes in $G$ trees, the combined precision has $q$ diagonal
 entries and $q-G$ within-tree edges in the stored triangle. The term contributes
-one variance and one correlation to the sampler. Joint prediction uses the
-same transitions within each tree. With \texttt{allow\_new\_levels = TRUE},
-a new tree starts from the stationary distribution at its first requested time.
+one variance and one correlation under the default shared model.
+With \texttt{cov\_params = "separate"}, the covariance for tree $g$ becomes
+$\sigma_{kg}^2\phi_g^{|t_{gi}-t_{gj}|}$ within the tree and zero across trees.
+The precision has the same sparsity pattern. Each tree contributes
+$-q_g\log\sigma_{kg}^2-\sum_{i=2}^{q_g}\log(1-\phi_g^{2(t_{gi}-t_{g,i-1})})$
+to the log determinant. Each free parameter has its own prior. Term-wide
+priors supply independent draws across trees, with optional named group overrides.
+Under \texttt{metropolis = "by\_term"}, the free covariance parameters of
+all trees in the term enter one proposal and one sparse numerical factorization.
+Joint prediction uses the same transitions within each tree. With
+\texttt{allow\_new\_levels = TRUE}, a new tree starts from its stationary
+distribution. In shared mode it uses the posterior covariance draw. In
+separate mode its free parameters are drawn once per iteration from the
+term-wide priors and reused for the whole path. Globally fixed parameters
+retain their values.
 
 \subsection{CAR terms}
 \index{CAR}

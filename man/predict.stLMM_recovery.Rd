@@ -57,7 +57,8 @@ in \code{mu_samples}, even when \code{y_samples = FALSE}. Missing group
 labels still error. For iid terms with \code{by}, a new parent uses
 the shared covariance or a stand-specific draw from its term-wide prior under
 \code{cov_params = "separate"}. For grouped \code{ar1()}, this option permits a stationary trajectory for an
-unseen group using the shared posterior covariance parameters.
+unseen group using the shared posterior parameters or, in separate mode,
+the applicable term-wide priors and fixed values.
 The option does not permit new fixed-effect factor levels,
 new residual-variance groups, or unsupported structured process locations.}
 \item{joint}{Logical; for new GP or NNGP nodes, whether to draw unique new
@@ -168,6 +169,11 @@ each path conditions on the recovered states of its own group. In a new
 group the first requested state is drawn from the stationary distribution
 and subsequent states follow the elapsed-time transitions. Request all
 times for a given path together in one prediction call.
+With \code{cov_params = "separate"}, an existing group uses its own posterior
+variance and correlation. For a new group, each free parameter needs a
+term-wide prior. One parameter pair is drawn per new group and posterior
+iteration and used at all its requested times. Globally fixed parameters
+retain their specified values.
 
 For new iid groups, sampling is performed on the linear predictor scale
 before any inverse-link transformation. This is posterior prediction for new
