@@ -59,6 +59,8 @@ the shared covariance or a stand-specific draw from its term-wide prior under
 \code{cov_params = "separate"}. For grouped \code{ar1()}, this option permits a stationary trajectory for an
 unseen group using the shared posterior parameters or, in separate mode,
 the applicable term-wide priors and fixed values.
+For grouped \code{gp()}, a new group draws an independent field under each
+retained draw of the shared covariance parameters.
 The option does not permit new fixed-effect factor levels,
 new residual-variance groups, or unsupported structured process locations.}
 \item{joint}{Logical; for new GP or NNGP nodes, whether to draw unique new
@@ -157,6 +159,13 @@ For other data-dependent transformations, compute the transformed covariates
 explicitly and apply the same transformation to fitting and prediction data.
 If the fitted formula contains \code{offset()}, the same offset expression is
 evaluated in \code{newdata} and added to the prediction linear predictor.
+For \code{gp(x, y, by = stand)} and its space-time forms, supply the stand
+column with the coordinates in \code{newdata}. New sites in a fitted stand
+condition on that stand's recovered field. With \code{joint = TRUE}, new
+sites in the same stand are simulated together. With \code{joint = FALSE},
+distinct new sites are drawn from their individual conditional marginals.
+Repeated rows for the same site and stand reuse one draw.
+
 New AR1, GP, and NNGP process nodes are supported. Repeated prediction rows
 sharing a new process node reuse the same simulated latent draw within a
 posterior sample. At new integer times, AR1 states are drawn jointly conditional

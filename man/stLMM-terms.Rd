@@ -166,6 +166,16 @@ process over unique coordinate rows. Spatial covariance models include
 \code{cov_model = "exp"} with parameter \code{phi} and
 \code{cov_model = "matern"} with parameters \code{phi} and \code{nu}.
 
+Use \code{gp(x, y, by = stand)} for independent Gaussian fields conditional
+on one shared process variance and one shared set of correlation parameters
+(\code{cov_params = "shared"}). Each stand has its own coordinate support.
+Coincident coordinates share a latent value within a stand. Coordinates in
+different stands index distinct latent values. For example,
+\code{gp(x, y, time, by = stand, cov_model = "sep_exp")} uses spatial
+distance in \code{x, y} and elapsed time in the final column, with separate
+spatial and temporal decay parameters shared across stands. With the default
+\code{cov_model = "exp"}, all supplied coordinates enter one Euclidean distance.
+
 \code{nngp(coord1, coord2, ..., m = 15, ordering = "coord",
 st_scale = 1, cov_model = "exp")} adds a nearest-neighbor Gaussian process over
 unique coordinate rows. Supported \code{ordering} values are \code{"coord"},

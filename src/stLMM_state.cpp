@@ -120,7 +120,7 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
     
   } else if(std::strcmp(graphTypeName, "gp") == 0){
     g->type = GRAPH_GP;
-    init_process_groups(g, R_NilValue);
+    init_process_groups(g, getListElement(graph_r, "group_index"));
     for(int k = 0; k < g->nGroups; k++){
       const size_t n = g->groupStart[k + 1] - g->groupStart[k];
       const size_t lower = n * (n + 1) / 2;

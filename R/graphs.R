@@ -186,8 +186,8 @@ build_graph_key <- function(spec, defaults = list(), formula_env = NULL){
   args <- trimws(spec$args)
   args_str <- paste(args, collapse = ",")
 
-  if(fun == "ar1" && !is.null(spec$params$by))
-    return(paste("ar1", args_str, "by", encodeString(spec$params$by, quote = '"'), sep = "|"))
+  if(fun %in% c("ar1", "gp") && !is.null(spec$params$by))
+    return(paste(fun, args_str, "by", encodeString(spec$params$by, quote = '"'), sep = "|"))
 
   if(identical(fun, "car")){
     graph_obj <- spec$params$graph %||% "graph"
@@ -698,11 +698,11 @@ ar1_time_index <- function(x){
   as.double(x)
 }
 
-ar1_group_column <- function(data, by){
-  if(!by %in% names(data)) stop("error: AR1 grouping column ", by, " is missing")
+process_group_column <- function(data, by, type){
+  if(!by %in% names(data)) stop("error: ", type, " grouping column ", by, " is missing")
   x <- data[[by]]
   if(!is.atomic(x) || !is.null(dim(x)) || anyNA(x))
-    stop("error: AR1 grouping column ", by, " must be a vector without missing values")
+    stop("error: ", type, " grouping column ", by, " must be a vector without missing values")
   x
 }
 

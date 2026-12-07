@@ -725,6 +725,7 @@ predict.stLMM_recovery <- function(object,
           recover_row = recover_row,
           draw_index = draw_index,
           new_coords = process_maps[[i]]$new_coords,
+          new_group = process_maps[[i]]$new_group,
           joint = isTRUE(joint)
         )
       } else if(term$term_type == "nngp"){
@@ -994,7 +995,7 @@ build_existing_support_prediction_backend <- function(object,
         new_values <- sort(unique(tt[is.na(map)]))
         new_id <- match(tt, new_values)
       } else {
-        parent <- as.character(ar1_group_column(dat, graph$by))
+        parent <- as.character(process_group_column(dat, graph$by, "AR1"))
         unseen <- setdiff(unique(parent), graph$by_levels)
         if(length(unseen) && !allow_new_levels)
           stop("error: new AR1 group ", unseen[1L], " for ", graph$by, "; set allow_new_levels = TRUE")
@@ -1064,6 +1065,15 @@ build_existing_support_prediction_backend <- function(object,
       coords0 <- as.matrix(dat[, coord_names, drop = FALSE])
       storage.mode(coords0) <- "double"
       support <- graph$coords_ord
+      new_group <- NULL
+      if(!is.null(graph$by)){
+        parent <- as.character(process_group_column(dat, graph$by, "GP"))
+        unseen <- setdiff(unique(parent), graph$by_levels)
+        if(length(unseen) && !allow_new_levels)
+          stop("error: new GP group ", unseen[1L], " for ", graph$by, "; set allow_new_levels = TRUE")
+        coords0 <- cbind(match(parent, c(graph$by_levels, unseen)), coords0)
+        support <- cbind(graph$group_index, support)
+      }
       map <- match_unique_rows(coords0, support)
       if(anyNA(map)){
         new_coords <- sort_unique_matrix_rows(coords0[is.na(map), , drop = FALSE])
@@ -1071,6 +1081,11 @@ build_existing_support_prediction_backend <- function(object,
       } else {
         new_coords <- coords0[FALSE, , drop = FALSE]
         new_id <- rep(NA_integer_, nrow(coords0))
+      }
+
+      if(!is.null(graph$by)){
+        new_group <- as.integer(new_coords[, 1L])
+        new_coords <- new_coords[, -1L, drop = FALSE]
       }
 
       neighbor_index <- NULL
@@ -1142,6 +1157,7 @@ build_existing_support_prediction_backend <- function(object,
         map = as.integer(map),
         scale = scale,
         new_coords = new_coords,
+        new_group = new_group,
         new_id = as.integer(new_id),
         neighbor_index = neighbor_index,
         vecchia_coords_all = if(is.null(vecchia_graph)) NULL else vecchia_graph$coords_all,
@@ -1484,33 +1500,58 @@ simulate_gp_prediction_nodes <- function(object,
                                          draw_index,
                                          new_coords,
                                          w_samples_ordered = NULL,
-                                         joint = FALSE){
+                                         joint = FALSE,
+                                         new_group = NULL){
 
-  n_new <- nrow(new_coords)
-  n_draw <- length(draw_index)
-  out <- matrix(0.0, nrow = n_draw, ncol = n_new)
-
-  if(n_new == 0L)
-    return(out)
-
-  support <- graph$coords_ord
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
-  w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
+  w <- w_samples_ordered[[term$name]]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
   theta_cols <- process_covariance_columns(term, term$theta_names)
+  theta_draws <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
+  colnames(theta_draws) <- term$theta_names
 
+  if(is.null(new_group))
+    return(draw_gp_prediction_block(graph$coords_ord, new_coords, w[recover_row, , drop = FALSE],
+                                    sigma_sq, theta_draws, term$cov_model, joint))
+
+  out <- matrix(0, length(draw_index), nrow(new_coords))
+  fitted_nodes <- split(seq_along(graph$group_index), graph$group_index)
+  new_nodes <- split(seq_along(new_group), new_group)
+  for(id in names(new_nodes)){
+    rows <- new_nodes[[id]]
+    nodes <- fitted_nodes[[id]] %||% integer()
+    out[, rows] <- draw_gp_prediction_block(
+      graph$coords_ord[nodes, , drop = FALSE], new_coords[rows, , drop = FALSE],
+      w[recover_row, nodes, drop = FALSE], sigma_sq, theta_draws, term$cov_model, joint)
+  }
+  out
+}
+
+draw_gp_prediction_block <- function(support, new_coords, w_fit, sigma_sq, theta_draws, cov_model, joint){
+  n_new <- nrow(new_coords)
+  n_draw <- nrow(theta_draws)
+  out <- matrix(0, n_draw, n_new)
   for(i in seq_len(n_draw)){
-    theta <- as.numeric(object$theta_samples[draw_index[i], theta_cols, drop = FALSE])
-    names(theta) <- term$theta_names
-    C <- gp_covariance_matrix(support, support, term$cov_model, sigma_sq[i], theta)
+    theta <- stats::setNames(as.numeric(theta_draws[i, ]), colnames(theta_draws))
+    if(nrow(support) == 0L){
+      if(joint){
+        R <- gp_correlation_matrix(new_coords, new_coords, cov_model, theta)
+        L <- tryCatch(chol(R), error = function(e) chol(R + diag(1e-10, n_new)))
+        out[i, ] <- stats::rnorm(n_new, sd = sqrt(sigma_sq[i])) %*% L
+      } else {
+        out[i, ] <- stats::rnorm(n_new, sd = sqrt(sigma_sq[i]))
+      }
+      next
+    }
+    C <- gp_covariance_matrix(support, support, cov_model, sigma_sq[i], theta)
     C <- C + diag(1e-10, nrow(C))
     C_chol <- chol(C)
 
-    C_no <- gp_covariance_matrix(new_coords, support, term$cov_model, sigma_sq[i], theta)
+    C_no <- gp_covariance_matrix(new_coords, support, cov_model, sigma_sq[i], theta)
 
     if(isTRUE(joint)){
-      C_nn <- gp_covariance_matrix(new_coords, new_coords, term$cov_model, sigma_sq[i], theta)
+      C_nn <- gp_covariance_matrix(new_coords, new_coords, cov_model, sigma_sq[i], theta)
       Coo_inv_Con <- backsolve(C_chol, forwardsolve(t(C_chol), t(C_no)))
       mean_i <- as.numeric(C_no %*% backsolve(C_chol, forwardsolve(t(C_chol), w_fit[i, ])))
       var_i <- C_nn - C_no %*% Coo_inv_Con

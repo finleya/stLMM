@@ -1,5 +1,10 @@
 # Development version
 
+- `gp(x, y, by = stand)` fits a separate field in each stand with shared
+  covariance parameters. Grouping supports every GP kernel, including space–time
+  kernels. New sites condition on their own stand. `allow_new_levels = TRUE`
+  enables prediction for an unseen stand.
+
 - `ar1(year, by = tree)` fits tree-specific trajectories with a shared stationary
   variance and lag-one correlation. Prediction draws within-tree bridges and
   forecasts on each tree’s time grid. `allow_new_levels = TRUE` permits joint

@@ -526,7 +526,7 @@ void pattern_append_lower(PatternCol *cols, int i, int j);
 
 double graph_distance(GraphState *g, TermState *term, int i, int j, double *u);
 void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term);
-void update_gp_Q(SamplerState *s, GraphState *g, TermState *term);
+bool update_gp_Q(SamplerState *s, GraphState *g, TermState *term, bool proposal = false);
 double theta_forward(double x, double lower, double upper);
 double theta_inverse(double z, double lower, double upper);
 double theta_log_jacobian(double x, double lower, double upper);

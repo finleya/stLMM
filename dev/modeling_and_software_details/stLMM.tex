@@ -445,7 +445,7 @@ The latent support is the unique fitted coordinate support for that term. Repeat
 \index{GP}
 \index{gp@\texttt{gp()}}
 
-Dense GP terms are implemented primarily for smaller supports and for testing. A space-time GP term is specified as \texttt{gp(coord1, coord2, ..., cov\_model = "exp")}. This term uses a dense correlation matrix
+Dense GP terms are implemented primarily for smaller supports and for testing. An ungrouped GP term is specified as \texttt{gp(coord1, coord2, ..., cov\_model = "exp")}. This term uses a dense correlation matrix
 \begin{equation}
   \bR_k(\theta_k)
     =
@@ -464,6 +464,15 @@ This is handled by \texttt{update\_gp\_Q()}, which fills the dense correlation m
 The sign difference between the NNGP and dense GP log determinants reflects their internal representation: the NNGP stores a sparse scale-free precision, whereas the dense GP is specified through a correlation matrix that is inverted to obtain the prior precision.
 
 The latent support is the unique fitted coordinate support. Dense GP recovery uses the same collapsed Gaussian recovery equations as other structured processes. Prediction can add new dense GP nodes for small supports, but dense GP terms should not be used for large latent supports.
+
+With \texttt{gp(x, y, by = stand)}, the support consists of distinct coordinate tuples within each stand. Let $q_g$ denote the number of sites in stand $g$. Conditional on the common $\sigma^2$ and $\theta$, the covariance between sites $s_i$ and $s_j$ is
+\[
+  \mathop{\rm Cov}(w_{g_i}(s_i),w_{g_j}(s_j)\mid\sigma^2,\theta)
+  = \mathbf{1}\{g_i=g_j\}\,\sigma^2\rho_\theta(s_i,s_j).
+\]
+Each stand occupies consecutive nodes in the term's latent vector. The sampler stores $\sum_g q_g^2$ dense precision values, performs a Cholesky factorization and inversion within each stand, and sums the resulting log determinants. The lower triangles contribute $\sum_g q_g(q_g+1)/2$ entries to the prior precision. The observation map and joint posterior factorization still include every modeled term, so common fixed or random effects can couple stand-level inference.
+
+The same grouping applies to space-time supports. For example, \texttt{gp(x, y, time, by = stand, cov\_model = "sep\_exp")} uses spatial distance in the first two coordinates and temporal lag in the third. Both decay parameters are common across stands. The default \texttt{"exp"} kernel uses Euclidean distance over all supplied coordinates.
 
 \subsection{Point-referenced covariance functions}
 \index{covariance functions}
@@ -1898,6 +1907,8 @@ Repeated rows sharing the same new coordinates reuse the simulated node draw. Un
   \right].
 \end{equation}
 This is exact conditional GP prediction but dense in the number of unique new nodes, so it is intended for small prediction sets.
+
+For a grouped GP, these conditional distributions use only the recovered nodes of the requested stand. A new stand admitted by \texttt{allow\_new\_levels = TRUE} has an empty conditioning set. Its new sites have zero prior mean and covariance $\bC_{nn}^{(b)}$ under the shared parameter draw. Joint prediction draws this field together within a stand. Marginal prediction draws its distinct sites independently. Duplicate site--stand pairs reuse one latent draw under either option.
 
 \paragraph{NNGP \texttt{joint = FALSE} new-node prediction.}
 For an NNGP term, each unique new coordinate $s_0$ chooses up to $m$ nearest neighbors from the fitted support only. For space-time NNGP terms, \texttt{st\_scale} is applied only while ranking neighbors by distance: the final coordinate is multiplied by \texttt{st\_scale}, while the spatial coordinates remain on their original scale. This is not automatic standardization of space and time. If spatial coordinates are kilometers and time is years, \texttt{st\_scale = 50} means one year contributes like about 50 kilometers in the neighbor-search distance. All covariance calculations use the original coordinates after the neighbor set is selected. Let $N(s_0)$ be the selected fitted-neighbor set. For posterior draw $b$,

@@ -1163,8 +1163,8 @@ int cov_params_block_mh_collapsed_step(SamplerState *s, CovProposalBlock *block,
 
     if(g->type == GRAPH_NNGP)
       update_nngp_BF(s, g, &tmpTerm);
-    else if(g->type == GRAPH_GP)
-      update_gp_Q(s, g, &tmpTerm);
+    else if(!update_gp_Q(s, g, &tmpTerm, true))
+      return 0;
 
     p->logDetQ[i] = tmpTerm.logDetQ;
   }

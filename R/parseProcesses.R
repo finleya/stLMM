@@ -90,8 +90,8 @@ parse_process_call <- function(lbl, formula_env = NULL){
   if(!is.null(formula_env)){
     for(key in setdiff(keys[nzchar(keys)], "scale_by")){
       arg <- pieces[[key]]
-      if(fun == "ar1" && key == "by"){
-        if(!is.symbol(arg)) stop("error: ar1() by must be a grouping column name")
+      if(fun %in% c("ar1", "gp") && key == "by"){
+        if(!is.symbol(arg)) stop("error: ", fun, "() by must be a grouping column name")
         params$by <- as.character(arg)
         next
       }
@@ -404,29 +404,42 @@ build_gp_components <- function(spec,
 
   coords <- extract_process_coords(data, resolved$coords)
 
-  coords_unique <- unique_coordinate_rows(coords)
-
-  n_obs <- nrow(coords)
-  n_node <- nrow(coords_unique)
-
-  if(warn && n_node < n_obs){
-    warning(
-      sprintf(
-        "duplicated coordinates detected in gp(%s); fitting latent process on %d unique locations (from %d observations)",
-        paste(resolved$coords, collapse = ","),
-        n_node,
-        n_obs
-      ),
-      call. = FALSE
-    )
+  by <- spec$params$by
+  if(!is.null(spec$params$cov_params)){
+    if(is.null(by)) stop("error: gp() cov_params requires by")
+    if(!identical(spec$params$cov_params, "shared"))
+      stop('error: gp() supports cov_params = "shared"')
   }
 
-  map <- as.integer(match_unique_rows(coords, coords_unique))
+  # Preserve first occurrence within each group, as for ordinary GP support.
+  keys <- coords
+  if(!is.null(by)){
+    group <- factor(process_group_column(data, by, "GP"))
+    keys <- cbind(as.integer(group), coords)
+  }
+  support <- unique_coordinate_rows(keys)
+  if(!is.null(by))
+    support <- support[order(support[, 1L]), , drop = FALSE]
+  map <- match_unique_rows(keys, support)
+  coords_unique <- if(is.null(by)) support else support[, -1L, drop = FALSE]
+  n_obs <- nrow(coords)
+  n_node <- nrow(coords_unique)
+  if(warn && n_node < n_obs){
+    warning(sprintf(
+      "duplicated coordinates detected in gp(%s)%s; fitting latent process on %d unique locations (from %d observations)",
+      paste(resolved$coords, collapse = ","),
+      if(is.null(by)) "" else paste0(" within ", by), n_node, n_obs), call. = FALSE)
+  }
 
   if(anyNA(map))
     stop("error: spatial node mapping produced NA values")
 
   graph <- make_gp_graph(coords_unique)
+  if(!is.null(by)){
+    graph$group_index <- as.integer(support[, 1L])
+    graph$by <- by
+    graph$by_levels <- levels(group)
+  }
 
   list(
     graph = graph,
@@ -468,7 +481,7 @@ build_ar1_components <- function(spec, data, warn = TRUE){
     graph <- make_ar1_graph(support)
     map <- match(tt, support)
   } else {
-    group <- factor(ar1_group_column(data, by))
+    group <- factor(process_group_column(data, by, "AR1"))
     # Consecutive node indices within a group keep each AR precision tridiagonal.
     ord <- order(group, tt)
     id <- as.integer(group)[ord]
@@ -982,7 +995,7 @@ build_process_components <- function(formula,
     if(!is.null(spec$scale_expr))
       comp$term$scale_by <- eval_term_scale(spec$scale_expr, environment(formula))
 
-    if(spec$fun == "ar1" && !is.null(comp$graph$by))
+    if(!is.null(comp$graph$by))
       comp$term$cov_params <- spec$params$cov_params %||% "shared"
     terms_out[[i]] <- comp$term
     terms_out[[i]]$graph_id <- gid
