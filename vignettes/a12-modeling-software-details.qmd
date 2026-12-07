@@ -27,4 +27,4 @@ The document is intended for readers who want implementation-level detail beyond
 
 ## Time indexing
 
-`ar1()` and the default `time_model = "ar1"` in `car_time()` and `dagar_time()` treat successive distinct fitted times as one step apart. The areal space-time terms also offer `time_model = "exp"`, which uses the actual numeric time gaps. The technical reference explains both conventions and illustrates their difference for unequally spaced surveys.
+`ar1(year)` uses elapsed integer lags and draws joint conditional paths at new years. The areal space-time terms `car_time()` and `dagar_time()` use ordered-support steps with `time_model = "ar1"` and numeric gaps with `time_model = "exp"`.

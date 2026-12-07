@@ -105,6 +105,17 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
     
   } else if(std::strcmp(graphTypeName, "ar1") == 0){
     g->type = GRAPH_AR1;
+    time_delta_r = getListElement(graph_r, "time_delta");
+    if(time_delta_r == R_NilValue)
+      Rf_error("refit this ordered-support AR1 model before using elapsed time");
+    if(TYPEOF(time_delta_r) != REALSXP || XLENGTH(time_delta_r) != g->nNode - 1)
+      Rf_error("malformed AR1 time gaps");
+    for(i = 0; i < g->nNode - 1; i++){
+      const double h = REAL(time_delta_r)[i];
+      if(!std::isfinite(h) || h < 1.0 || h != std::floor(h))
+        Rf_error("AR1 time gaps must be positive whole numbers");
+      if(h != 1.0) g->timeDelta = REAL(time_delta_r);
+    }
   } else if(std::strcmp(graphTypeName, "car") == 0 || std::strcmp(graphTypeName, "car_time") == 0){
     SEXP car_model_r;
     const char *carModelName;

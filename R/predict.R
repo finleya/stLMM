@@ -982,9 +982,12 @@ build_existing_support_prediction_backend <- function(object,
       time_name <- spec$args[1]
       if(!time_name %in% names(dat))
         stop("error: AR1 time variable ", time_name, " missing from newdata")
-      map <- match(dat[[time_name]], graph$support)
-      new_values <- sort(unique(dat[[time_name]][is.na(map)]))
-      new_id <- match(dat[[time_name]], new_values)
+      if(is.null(graph$time_delta))
+        stop("error: refit this ordered-support AR1 model before predicting on an integer time axis")
+      tt <- ar1_time_index(dat[[time_name]])
+      map <- match(tt, graph$support)
+      new_values <- sort(unique(tt[is.na(map)]))
+      new_id <- match(tt, new_values)
     } else if(term$term_type %in% c("car", "dagar")){
       spec <- parse_process_call(term$label)
       area_name <- spec$args[1]
@@ -1380,26 +1383,33 @@ simulate_ar1_prediction_nodes <- function(object,
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
 
+  # The prediction map supplies sorted, distinct new times. Condition on the
+  # preceding drawn state and, inside a gap, the next recovered fitted state.
+  left <- findInterval(new_values, support)
   for(j in seq_len(n_new)){
-    value <- new_values[j]
-    right <- which(support > value)[1]
-    left <- right - 1L
-
-    for(i in seq_len(n_draw)){
-      if(is.na(right)){
-        mean_j <- phi[i] * w_fit[i, length(support)]
-        var_j <- sigma_sq[i] * (1 - phi[i]^2)
-      } else if(left < 1L){
-        mean_j <- phi[i] * w_fit[i, 1L]
-        var_j <- sigma_sq[i] * (1 - phi[i]^2)
-      } else {
-        denom <- 1 + phi[i]^2
-        mean_j <- phi[i] * (w_fit[i, left] + w_fit[i, right]) / denom
-        var_j <- sigma_sq[i] * (1 - phi[i]^2) / denom
-      }
-
-      out[i, j] <- stats::rnorm(1L, mean = mean_j, sd = sqrt(max(var_j, 0)))
+    k <- left[j]
+    time <- new_values[j]
+    if(j > 1L && k == left[j - 1L]){
+      a <- phi^(time - new_values[j - 1L])
+      mean_j <- a * out[, j - 1L]
+      variance <- (1 - a) * (1 + a)
+    } else if(k > 0L){
+      a <- phi^(time - support[k])
+      mean_j <- a * w_fit[, k]
+      variance <- (1 - a) * (1 + a)
+    } else {
+      mean_j <- 0
+      variance <- 1
     }
+
+    if(k < length(support)){
+      b <- phi^(support[k + 1L] - time)
+      right_variance <- (1 - b) * (1 + b)
+      denom <- right_variance + b^2 * variance
+      mean_j <- (right_variance * mean_j + b * variance * w_fit[, k + 1L]) / denom
+      variance <- variance * right_variance / denom
+    }
+    out[, j] <- stats::rnorm(n_draw, mean_j, sqrt(sigma_sq * variance))
   }
 
   out

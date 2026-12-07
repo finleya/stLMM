@@ -235,7 +235,7 @@ Priors are supplied through explicit prior constructors. Fixed effects may use \
 
 The inverse-gamma constructor \texttt{ig(shape, scale)} uses the shape--scale parameterization. Variance parameters may use \texttt{ig()}, \texttt{log\_normal()}, \texttt{gamma\_dist()}, \texttt{half\_normal()}, or \texttt{half\_t()}, including scalar iid grouped random-effect variances under either IID sampling strategy. The half-normal and half-\textit{t} priors are specified on the standard deviation scale but are applied to the corresponding variance parameter with the appropriate density transformation. Covariance theta parameters use prior families allowed by the correlation-model registry and must have finite support so the sampler can use the bounded-logit transformation.
 
-Parameter names are local to the model term. This follows the software API and keeps user-supplied \texttt{starting}, \texttt{tuning}, and \texttt{priors} lists readable, but it means the same symbol can have different meanings in different terms. For example, \texttt{phi} is a spatial decay parameter in an exponential GP or NNGP term, but it is an ordered-support one-step correlation in an \texttt{ar1()} term.
+Parameter names are local to the model term. This follows the software API and keeps user-supplied \texttt{starting}, \texttt{tuning}, and \texttt{priors} lists readable, but it means the same symbol can have different meanings in different terms. For example, \texttt{phi} is a spatial decay parameter in an exponential GP or NNGP term, but it is a one-unit time correlation in an \texttt{ar1()} term.
 
 Process and sampled residual variance parameters are fixed via \texttt{fixed(value)} in the starting list. For example, \texttt{starting = list(nngp\_1 = list(phi = fixed(6)))} fixes the \texttt{phi} parameter in the first NNGP term. Fixed parameters are skipped in the Metropolis update so they do not add computing overhead, but they still contribute to the likelihood.
 
@@ -489,36 +489,24 @@ There are several separable covariance options and one nonseparable option from 
 \index{AR1}
 \index{ar1@\texttt{ar1()}}
 
-AR1 terms use tridiagonal precision formulas assembled directly from $\phi$ and $\sigma_k^2$. The numerical block is assembled by \texttt{assemble\_ar1\_block\_into\_M()}, and the determinant contribution is evaluated analytically inside \texttt{logdet\_Qw\_blocks()}. For $q_k>1$, the stationary ordered-support AR1 prior precision is
-\begin{equation}
-  \bQ_k =
-  \frac{1}{\sigma_k^2(1-\phi^2)}
-  \begin{bmatrix}
-    1 & -\phi & 0 & \cdots & 0 \\
-    -\phi & 1+\phi^2 & -\phi & \ddots & \vdots \\
-    0 & -\phi & 1+\phi^2 & \ddots & 0 \\
-    \vdots & \ddots & \ddots & \ddots & -\phi \\
-    0 & \cdots & 0 & -\phi & 1
-  \end{bmatrix}.
-\end{equation}
-The one-node edge case is handled as a $1\times 1$ precision matrix,
-\begin{equation}
-  \bQ_k = \begin{bmatrix}\sigma_k^{-2}\end{bmatrix},
-\end{equation}
-independent of $\phi$.
-The corresponding determinant contribution is
+Let $t_1 < \cdots < t_q$ be the distinct integer times represented in the data.
+The stationary process has covariance $\sigma_k^2\phi^{|t_i-t_j|}$, with
+$|\phi|<1$. Repeated rows at a time share a state. For $i=2,\ldots,q$ write
+$a_i=\phi^{t_i-t_{i-1}}$ and $v_i=\sigma_k^2(1-a_i^2)$. The first state has
+variance $\sigma_k^2$ and the conditional law of $w_i$ given $w_{i-1}$ is
+$N(a_i w_{i-1},v_i)$. Each transition contributes
+\[
+  v_i^{-1}\begin{bmatrix}a_i^2 & -a_i \\ -a_i & 1\end{bmatrix}
+\]
+to the precision at rows and columns $(i-1,i)$, in addition to the initial
+precision $\sigma_k^{-2}$ on the first diagonal. The block stays tridiagonal
+when observation times have gaps. Its log determinant is
 \begin{equation}
   \label{eq:logdet-ar1}
-  \log|\bQ_k|
-  =
-  \begin{cases}
-    -q_k\log(\sigma_k^2) - (q_k-1)\log(1-\phi^2), & q_k>1,\\
-    -\log(\sigma_k^2), & q_k=1.
-  \end{cases}
+  \log|\bQ_k|=-q\log(\sigma_k^2)-\sum_{i=2}^q\log(1-a_i^2).
 \end{equation}
-In the implementation this edge case is implicit: the same determinant calculation is used and the $(q_k-1)\log(1-\phi^2)$ term vanishes when $q_k=1$.
-
-The latent support is the sorted set of unique time values in the fitting data. Repeated fitted rows at the same time share one latent node. Writing these values as $t_1<\cdots<t_T$, the prior correlation between positions $i$ and $j$ is $\phi^{|i-j|}$. Thus the lag counts positions in the ordered support; the numerical gaps between time values do not enter this correlation, and absent intermediate time values are not inserted automatically. For example, fitted years $\{2000,2001,2005\}$ and $\{2000,2001,2002\}$ give the same AR1 correlation structure. Prediction follows this fitted ordered-support convention.
+With one fitted time, the sum is empty. For observations in 2001 and 2005,
+the transition coefficient is $\phi^4$.
 
 \subsection{CAR terms}
 \index{CAR}
@@ -652,7 +640,7 @@ The latent support is the graph area support. Internally, DAGAR precision assemb
 \index{temporal precision}
 \index{time_model@\texttt{time\_model}}
 
-The \texttt{car\_time()} and \texttt{dagar\_time()} terms both take time values explicitly from the supplied time column. The \texttt{time\_model} argument determines whether correlation uses only their order or their numerical spacing. The default, \texttt{time\_model = "ar1"}, uses the same ordered-support AR1 convention as \texttt{ar1()}: for sorted unique fitted times $t_1<\cdots<t_T$, the scale-free temporal correlation matrix has entries $\phi^{|i-j|}$ and inverse $\widetilde{\bQ}_{\mathrm{time}}$. Successive fitted times are therefore one AR1 step apart even when their numerical gaps differ.
+The \texttt{car\_time()} and \texttt{dagar\_time()} terms both take time values explicitly from the supplied time column. The \texttt{time\_model} argument determines whether correlation uses only their order or their numerical spacing. The default, \texttt{time\_model = "ar1"}, uses ordered-support AR1 steps: for sorted unique fitted times $t_1<\cdots<t_T$, the scale-free temporal correlation matrix has entries $\phi^{|i-j|}$ and inverse $\widetilde{\bQ}_{\mathrm{time}}$. Successive fitted times are therefore one AR1 step apart even when their numerical gaps differ.
 
 For \texttt{time\_model = "exp"}, the temporal covariance is
 \begin{equation}
@@ -1784,7 +1772,7 @@ Implemented process prediction includes:
 \begin{itemize}
 \item fitted-data prediction with \texttt{newdata = NULL};
 \item \texttt{newdata} whose grouped random-effect levels and process coordinates already exist in the fitted support;
-\item new AR1 nodes for \texttt{joint = FALSE};
+\item joint conditional AR1 paths on the integer time axis;
 \item new dense GP nodes for \texttt{joint = FALSE} and exact dense GP joint prediction for \texttt{joint = TRUE};
 \item new NNGP nodes for \texttt{joint = FALSE}, moderate-size \texttt{joint = TRUE, joint\_method = "full"}, and scalable \texttt{joint = TRUE, joint\_method = "vecchia"};
 \item existing-area CAR, DAGAR, CAR-time, and DAGAR-time prediction;
@@ -1845,7 +1833,19 @@ Gaussian models with collapsed IID effects use recovered $\balpha$ draws paired 
 For recovered models, \texttt{predict.stLMM\_recovery()} first maps \texttt{sub\_sample} through \texttt{recover\_iter}; this keeps $\bbeta$, $\balpha$, $\tau^2$, covariance parameters, and any recovered $\bw$ aligned to the same original MCMC iterations. Existing process nodes are direct lookups from recovered \texttt{w\_samples}. Repeated prediction rows that map to the same process node share the same latent draw within a posterior sample.
 
 \paragraph{AR1 new-node prediction.}
-For a new AR1 support value under \texttt{joint = FALSE}, the prediction code uses the fitted ordered-support AR1 convention. A new value is inserted into the sorted unique support only for identifying its nearest fitted neighbors. The conditional distribution is derived from the AR1 covariance implied by that ordered support. If the new value has one fitted neighbor, the conditional mean is proportional to that neighbor's recovered draw. If it lies between two fitted neighbors, the conditional mean uses both adjacent fitted neighbors and the conditional variance is the corresponding scalar Schur complement. This is adjacency in ordered support, not a numeric time-gap power rule. Consequently, for unevenly spaced time values, $\phi$ should be read as a correlation per adjacent support position rather than as a correlation per unit of elapsed time.
+Use the recovered states and covariance parameters from the same posterior
+iteration. Beyond the final fitted time, the exact $h$-step transition has
+mean $\phi^h w_t$ and variance $\sigma_k^2(1-\phi^{2h})$. Stationarity gives
+the same transition backward from the first fitted state. Within a gap,
+given a left state $w_l$ and a right state $w_r$ at $l<t<r$, set
+$a=\phi^{t-l}$ and $b=\phi^{r-t}$. The conditional mean and variance are
+\[
+  \frac{a(1-b^2)w_l+b(1-a^2)w_r}{1-a^2 b^2},\qquad
+  \sigma_k^2\frac{(1-a^2)(1-b^2)}{1-a^2 b^2}.
+\]
+Successive requested times condition on the preceding simulated state and
+the next available fitted endpoint. This yields a joint path with one scalar
+normal draw per unique new time per posterior iteration.
 
 \paragraph{Dense GP new-node prediction.}
 For a dense GP term, let $\bC_{oo}^{(b)}$ be the fitted-support covariance for draw $b$. For a unique new node $s_0$, let $\bc_{0o}^{(b)}$ be its covariance vector with the fitted support and let $c_{00}^{(b)}$ be its marginal variance. Under \texttt{joint = FALSE}, each unique new node is simulated from

@@ -642,6 +642,20 @@ double theta_log_jacobian(double x, double lower, double upper)
 /* log determinant of structured latent-process precision blocks             */
 /*==========================================================================*/
 
+static double ar1_logdet_precision(const GraphState *g, const TermState *term)
+{
+  const double phi = term->theta[0];
+  double out = -g->nNode * std::log(term->sigmaSq);
+  if(!g->timeDelta)
+    return out - (g->nNode - 1) * std::log1p(-phi * phi);
+
+  for(int i = 0; i < g->nNode - 1; i++){
+    const double a = std::pow(phi, g->timeDelta[i]);
+    out -= std::log1p(-a * a);
+  }
+  return out;
+}
+
 double logdet_Qw_blocks(SamplerState *s)
 {
   int t, i;
@@ -661,15 +675,7 @@ double logdet_Qw_blocks(SamplerState *s)
     } else if(g->type == GRAPH_GP){
       out += term->logDetQ;
     } else if(g->type == GRAPH_AR1){
-      double phi, den;
-      int m;
-      
-      phi = term->theta[0];
-      den = 1.0 - phi * phi;
-      m = term->nNode;
-      
-      out -= m * std::log(term->sigmaSq);
-      out -= (m - 1) * std::log(den);
+      out += ar1_logdet_precision(g, term);
     } else if(g->type == GRAPH_CAR){
       out += logdet_car_Q_sparse(s, term, g);
     } else if(g->type == GRAPH_CAR_TIME){
@@ -704,17 +710,8 @@ int logdet_Qw_blocks_try(SamplerState *s, double *out)
     } else if(g->type == GRAPH_GP){
       *out += term->logDetQ;
     } else if(g->type == GRAPH_AR1){
-      double phi, den;
-      int m;
-
-      phi = term->theta[0];
-      if(std::fabs(phi) >= 1.0)
-        return 0;
-      den = 1.0 - phi * phi;
-      m = term->nNode;
-
-      *out -= m * std::log(term->sigmaSq);
-      *out -= (m - 1) * std::log(den);
+      if(std::fabs(term->theta[0]) >= 1.0) return 0;
+      *out += ar1_logdet_precision(g, term);
     } else if(g->type == GRAPH_CAR){
       if(!logdet_car_Q_sparse_try(s, term, g, &val))
         return 0;

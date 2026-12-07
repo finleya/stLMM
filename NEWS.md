@@ -1,3 +1,11 @@
+# Development version
+
+- Standalone AR(1) terms use differences between whole-number time indices
+  in fitting and prediction. For a process indexed by visits, supply visit
+  numbers. Refit previous ordered-support AR(1) models for this convention.
+  Predictions at new times now draw joint paths, including bridges across
+  gaps and multi-step forecasts.
+
 # stLMM 0.0.9
 
 - Gaussian residuals, IID terms, and structured processes accept

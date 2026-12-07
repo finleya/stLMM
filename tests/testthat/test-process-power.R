@@ -103,14 +103,15 @@ test_that("both scale functions reproduce explicit row loadings for every struct
   g <- car_graph(Matrix::sparseMatrix(i = c(1:3, 2:4), j = c(2:4, 1:3),
                                       x = 1, dims = c(4, 4), dimnames = list(ids, ids)))
   dat <- expand.grid(area = ids, time = 1:3)
-  dat$s <- seq_len(nrow(dat)) / 4
+  dat$step <- seq_len(nrow(dat))
+  dat$s <- dat$step / 4
   dat$u <- sin(dat$s) - 0.5
   dat$x <- exp(dat$u + 0.5)
   dat$z <- rep(c(-1, 0, 1), 4)
   dat$loading <- dat$z * dat$x^(-0.5)
   dat$y <- cos(dat$s)
   dat$y[5] <- NA
-  forms <- c(gp = "gp(s)", nngp = "nngp(s, m = 2)", ar1 = "ar1(s)", car = "car(area, graph = g)",
+  forms <- c(gp = "gp(s)", nngp = "nngp(s, m = 2)", ar1 = "ar1(step)", car = "car(area, graph = g)",
              dagar = "dagar(area, graph = g)", car_time = "car_time(area, time, graph = g)",
              dagar_time = "dagar_time(area, time, graph = g)")
   for(type in names(forms)){

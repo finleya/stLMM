@@ -238,7 +238,7 @@ test_that("binomial prediction works after process recovery", {
   expect_equal(unname(pred_link$mu_samples), unname(fitted_link))
   expect_true(all(pred_prob$y_samples %in% c(0, 1)))
 
-  newdata <- data.frame(x = c(0, 0.5), time = c(2.5, 2.5), trials = c(3, 5))
+  newdata <- data.frame(x = c(0, 0.5), time = c(n + 1L, n + 1L), trials = c(3, 5))
   pred_new <- predict(rec, newdata = newdata, y_samples = TRUE)
   expect_equal(dim(pred_new$mu_samples), c(length(rec$recover_iter), 2L))
   expect_true(all(pred_new$mu_samples > 0 & pred_new$mu_samples < 1))

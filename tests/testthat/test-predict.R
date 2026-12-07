@@ -250,7 +250,7 @@ test_that("predict.stLMM_recovery combines AR1 and NNGP new nodes term-specifica
   ))
   rec <- recover(fit, sub_sample = list(start = 2, thin = 2))
   newdata <- data.frame(
-    day = c(2.5, 2.5, 2.5, 6, 3, 2.5),
+    day = c(7, 7, 7, 6, 3, 7),
     lon = c(0.5, 0.5, 10, 0, 1, 0.5),
     lat = c(0.5, 0.5, 10, 0, 0, 0.5)
   )
@@ -438,63 +438,60 @@ test_that("predict.stLMM_recovery simulates new AR1 nodes with repeated-row shar
     verbose = FALSE
   )
   rec <- recover(fit, sub_sample = list(start = 2, thin = 2))
-  pred <- predict(rec, newdata = data.frame(time = c(2.5, 2.5, 6)))
+  pred <- predict(rec, newdata = data.frame(time = c(7, 7, 6)))
 
   expect_equal(dim(pred$mu_samples), c(10L, 3L))
   expect_equal(pred$mu_samples[, 1], pred$mu_samples[, 2])
   expect_false(isTRUE(all.equal(pred$mu_samples[, 1], pred$mu_samples[, 3])))
 })
 
-test_that("AR1 new-node prediction uses ordered-support adjacency", {
+test_that("joint AR1 paths agree with dense conditioning across gaps and both endpoints", {
   set.seed(2051)
-  n_draw <- 40000L
-  sigma_sq <- 2
-  phi <- 0.5
+  n_draw <- 30000L
+  sigma_sq <- 1.7
+  phi <- -0.7
+  support <- c(2, 8, 13)
+  fitted_w <- c(1, -2, .5)
+  times <- c(-1, 0, 3, 4, 6, 10, 14, 16)
   object <- list(
-    sigma_sq_samples = matrix(sigma_sq, n_draw, 1, dimnames = list(NULL, "ar1_1")),
+    sigma_sq_samples = matrix(sigma_sq, n_draw, 1, dimnames = list(NULL, "ar1_1_sigma_sq")),
     theta_samples = matrix(phi, n_draw, 1, dimnames = list(NULL, "ar1_1_phi")),
-    w_samples = list(ar1_1 = matrix(c(2, 4), n_draw, 2, byrow = TRUE))
+    w_samples = list(ar1_1 = matrix(rep(fitted_w, each = n_draw), nrow = n_draw))
   )
-  term <- list(name = "ar1_1")
-  graph <- list(support = c(1, 10))
+  simulate <- function(new_times, grid = support){
+    stLMM:::simulate_ar1_prediction_nodes(object, list(name = "ar1_1"),
+      list(support = grid), seq_len(n_draw), seq_len(n_draw), new_times)
+  }
+  covariance <- function(t, u) sigma_sq * phi^abs(outer(t, u, "-"))
+  cross <- covariance(times, support)
+  weights <- cross %*% solve(covariance(support, support))
+  target_mean <- as.vector(weights %*% fitted_w)
+  target_cov <- covariance(times, times) - weights %*% t(cross)
 
-  interior <- stLMM:::simulate_ar1_prediction_nodes(
-    object, term, graph, seq_len(n_draw), seq_len(n_draw), 5
-  )[, 1]
-  endpoint <- stLMM:::simulate_ar1_prediction_nodes(
-    object, term, graph, seq_len(n_draw), seq_len(n_draw), 100
-  )[, 1]
+  w <- simulate(times)
+  expect_lt(max(abs(colMeans(w) - target_mean)), 0.04)
+  expect_lt(max(abs(cov(w) - target_cov)), 0.065)
 
-  expect_equal(mean(interior), phi * (2 + 4) / (1 + phi^2), tolerance = 0.02)
-  expect_equal(stats::var(interior), sigma_sq * (1 - phi^2) / (1 + phi^2), tolerance = 0.03)
-  expect_equal(mean(endpoint), phi * 4, tolerance = 0.02)
-  expect_equal(stats::var(endpoint), sigma_sq * (1 - phi^2), tolerance = 0.03)
+  only_last <- simulate(tail(times, 1L))
+  expect_lt(abs(mean(only_last) - tail(target_mean, 1L)), 0.035)
+  expect_lt(abs(var(as.vector(only_last)) - tail(diag(target_cov), 1L)), 0.06)
+
+  object$w_samples$ar1_1 <- object$w_samples$ar1_1[, 1L, drop = FALSE]
+  single <- simulate(c(0, 5), grid = 2)
+  expect_lt(max(abs(colMeans(single) - phi^c(2, 3) * fitted_w[1])), 0.035)
 })
 
-test_that("AR1 new-node prediction handles one fitted support point", {
-  set.seed(2052)
-  n_draw <- 40000L
-  sigma_sq <- 2
-  phi <- -0.4
-  object <- list(
-    sigma_sq_samples = matrix(sigma_sq, n_draw, 1, dimnames = list(NULL, "ar1_1")),
-    theta_samples = matrix(phi, n_draw, 1, dimnames = list(NULL, "ar1_1_phi")),
-    w_samples = list(ar1_1 = matrix(3, n_draw, 1))
-  )
-  term <- list(name = "ar1_1")
-  graph <- list(support = 10)
-
-  left <- stLMM:::simulate_ar1_prediction_nodes(
-    object, term, graph, seq_len(n_draw), seq_len(n_draw), 1
-  )[, 1]
-  right <- stLMM:::simulate_ar1_prediction_nodes(
-    object, term, graph, seq_len(n_draw), seq_len(n_draw), 100
-  )[, 1]
-
-  expect_equal(mean(left), phi * 3, tolerance = 0.02)
-  expect_equal(stats::var(left), sigma_sq * (1 - phi^2), tolerance = 0.03)
-  expect_equal(mean(right), phi * 3, tolerance = 0.02)
-  expect_equal(stats::var(right), sigma_sq * (1 - phi^2), tolerance = 0.03)
+test_that("AR1 requires whole-number times for fitting and prediction", {
+  d <- data.frame(y = c(.2, -.3, 1), time = c(1, 1.5, 5))
+  fit <- function(d) stLMM(y ~ 0 + ar1(time), d, n_samples = 3, verbose = FALSE)
+  expect_error(fit(d), "whole-number")
+  d$time <- c("a", "b", "c")
+  expect_error(fit(d), "whole-number")
+  d$time <- c(1, 3, 5)
+  rec <- recover(stLMM(y ~ 0 + ar1(time), d, n_samples = 3, verbose = FALSE,
+    starting = list(ar1_1 = list(sigma_sq = fixed(1), phi = fixed(.5)))))
+  expect_error(predict(rec, newdata = data.frame(time = 3.5)), "whole-number")
+  expect_error(predict(rec, newdata = data.frame(time = NA_real_)), "whole-number")
 })
 
 test_that("predict.stLMM_recovery applies SVC scaling to new AR1 nodes", {
@@ -514,7 +511,7 @@ test_that("predict.stLMM_recovery applies SVC scaling to new AR1 nodes", {
     verbose = FALSE
   )
   rec <- recover(fit, sub_sample = list(start = 2, thin = 2))
-  pred <- predict(rec, newdata = data.frame(x = c(1, 2), time = c(2.5, 2.5)))
+  pred <- predict(rec, newdata = data.frame(x = c(1, 2), time = c(7, 7)))
 
   expect_equal(pred$mu_samples[, 2], 2 * pred$mu_samples[, 1])
 })

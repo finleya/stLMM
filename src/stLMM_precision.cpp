@@ -879,7 +879,6 @@ void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *gra
   int node;
   double phi, den, cdiagEnd, cdiagMid, coff, sigmaSqInv, diagVal;
   double *Mx;
-  (void)graph;
 
   phi = term->theta[0];
   if(std::fabs(phi) >= 1.0)
@@ -890,6 +889,19 @@ void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *gra
 
   if(term->nNode == 1){
     Mx[term->ar1DiagCacheIdx[0]] += sigmaSqInv;
+    return;
+  }
+
+  if(graph->timeDelta){
+    // Initial stationary density, followed by (w_i - a*w_prev)^2 / v_i.
+    Mx[term->ar1DiagCacheIdx[0]] += sigmaSqInv;
+    for(node = 1; node < term->nNode; node++){
+      const double a = std::pow(phi, graph->timeDelta[node - 1]);
+      const double prec = sigmaSqInv / ((1.0 - a) * (1.0 + a));
+      Mx[term->ar1DiagCacheIdx[node - 1]] += a * a * prec;
+      Mx[term->ar1DiagCacheIdx[node]] += prec;
+      Mx[term->ar1OffCacheIdx[node - 1]] -= a * prec;
+    }
     return;
   }
 

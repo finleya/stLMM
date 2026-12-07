@@ -460,10 +460,8 @@ build_ar1_components <- function(spec, data, warn = TRUE){
     )
   }
 
-  if(is.factor(tt))
-    tt <- as.character(tt)
-
-  support <- sort(unique(tt), na.last = NA)
+  tt <- ar1_time_index(tt)
+  support <- sort(unique(tt))
 
   n_obs <- length(tt)
   n_node <- length(support)

@@ -145,10 +145,10 @@ Both separate and collapsed IID sampling support the two scale functions.
 }
 
 \section{Structured latent process terms}{
-\code{ar1(index)} adds a one-dimensional AR1 latent process over the sorted
-unique values of \code{index}. Repeated observations at the same index share a
-latent process node. The implemented AR1 support uses adjacency in the sorted
-unique fitted support.
+\code{ar1(index)} adds a stationary discrete-time AR1 process. Supply finite
+whole-number times in the units of one step, such as calendar years, days,
+or visit numbers. Repeated rows at the same time share a latent state.
+Missing intermediate times contribute their elapsed lag to the correlation.
 
 \code{gp(coord1, coord2, ..., cov_model = "exp")} adds a dense Gaussian
 process over unique coordinate rows. Spatial covariance models include
@@ -349,12 +349,11 @@ Datta's interaction parameter. A conservative starting point is to estimate
 \code{a}, \code{c}, and optionally \code{beta}, while fixing \code{alpha},
 \code{gamma}, and \code{delta}.
 
-For \code{ar1(index)}, the fitted support is the sorted unique values of
-\code{index}. The correlation between support positions is
-\deqn{
-\mathrm{Cor}(w_i, w_j) = \phi^{|i-j|}.
-}
-This is an ordered-support AR1, not a numeric time-gap model.
+For \code{ar1(index)}, the covariance between states at integer times
+\eqn{t} and \eqn{u} is \eqn{\sigma^2\phi^{|t-u|}}, where \eqn{\sigma^2}
+is the stationary process variance and \eqn{-1 < \phi < 1}. For example,
+observations in 2020 and 2022 have correlation \eqn{\phi^2}. Fitting
+integrates over skipped states without requiring extra data rows.
 
 For \code{car(area, graph = g)}, the proper CAR precision is
 \deqn{

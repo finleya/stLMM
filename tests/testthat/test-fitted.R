@@ -132,8 +132,8 @@ test_that("standalone recover adds process draws usable by fitted.stLMM", {
 test_that("standalone recover matches collapsed AR1 posterior covariance", {
   set.seed(132)
   n <- 5L
-  phi <- 0.4
-  dat <- data.frame(y = rep(0, n), time = seq_len(n))
+  phi <- -0.6
+  dat <- data.frame(y = rep(0, n), time = c(0, 1, 4, 6, 9))
 
   fit <- stLMM(
     y ~ 0 + ar1(time),
@@ -150,17 +150,8 @@ test_that("standalone recover matches collapsed AR1 posterior covariance", {
 
   rec <- recover(fit)
 
-  Q <- matrix(0, n, n)
-  Q[1, 1] <- 1 / (1 - phi^2)
-  Q[n, n] <- 1 / (1 - phi^2)
-  for(i in 2:(n - 1))
-    Q[i, i] <- (1 + phi^2) / (1 - phi^2)
-  for(i in 1:(n - 1)){
-    Q[i, i + 1] <- -phi / (1 - phi^2)
-    Q[i + 1, i] <- -phi / (1 - phi^2)
-  }
-
-  target_cov <- solve(Q + diag(n))
+  prior_cov <- phi^abs(outer(dat$time, dat$time, "-"))
+  target_cov <- solve(solve(prior_cov) + diag(n))
   recovered_cov <- cov(rec$w_samples$ar1_1)
 
   expect_lt(max(abs(recovered_cov - target_cov)), 0.04)

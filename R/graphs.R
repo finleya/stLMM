@@ -690,6 +690,12 @@ make_gp_graph <- function(coords){
   out
 }
 
+ar1_time_index <- function(x){
+  if(!is.numeric(x) || !is.null(dim(x)) || any(!is.finite(x)) || any(x != trunc(x)))
+    stop("error: ar1() time must be a finite whole-number vector")
+  as.double(x)
+}
+
 make_ar1_graph <- function(time_values){
 
   if(length(time_values) < 1L)
@@ -705,6 +711,7 @@ make_ar1_graph <- function(time_values){
 
   out <- list(
     graph_type = "ar1",
+    time_delta = diff(as.double(u)),
     n = length(u),
     support = u,
     coord_dim = 1L,

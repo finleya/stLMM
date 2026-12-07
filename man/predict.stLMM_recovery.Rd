@@ -156,7 +156,12 @@ If the fitted formula contains \code{offset()}, the same offset expression is
 evaluated in \code{newdata} and added to the prediction linear predictor.
 New AR1, GP, and NNGP process nodes are supported. Repeated prediction rows
 sharing a new process node reuse the same simulated latent draw within a
-posterior sample.
+posterior sample. At new integer times, AR1 states are drawn jointly conditional
+on the recovered states and covariance parameters at that iteration. Times
+between fitted states use both endpoints. Times outside the fitted support
+use the elapsed lag from the nearest endpoint. Adding another prediction time
+preserves the marginal distribution at each original time. The joint option
+controls the spatial GP and NNGP simulation methods.
 
 For new iid groups, sampling is performed on the linear predictor scale
 before any inverse-link transformation. This is posterior prediction for new

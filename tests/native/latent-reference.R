@@ -10,7 +10,7 @@ n <- 24L
 d <- data.frame(y = rnorm(n), x = rnorm(n), z = 0,
   group = factor(rep(letters[1:4], each = 6), levels = letters[1:5]),
   parent = rep(c('A','B'), each = 12), child = rep(1:3, 8),
-  crossed = rep(1:6, 4), time = rep(1:8, each = 3),
+  crossed = rep(1:6, 4), time = rep(c(1, 2, 4, 5, 8, 9, 12, 14), each = 3),
   lon = rep(runif(8), each = 3), lat = rep(runif(8), each = 3),
   v = seq(.2, 1.3, length.out = n))
 d$nested <- interaction(d$parent, d$child, drop = TRUE)
@@ -54,7 +54,7 @@ reference <- function(be) {
     A <- matrix(0,nrow(Z),k)
     A[cbind(seq_len(nrow(Z)), t$map)] <- if(is.null(t$x)) 1 else t$x
     if(gr$graph_type == 'ar1') {
-      C <- t$sigma_sq_starting * t$theta_starting^abs(outer(seq_len(k),seq_len(k),'-'))
+      C <- t$sigma_sq_starting * t$theta_starting^abs(outer(gr$support,gr$support,'-'))
     } else if(gr$graph_type %in% c('car','car_time','dagar','dagar_time')) {
       ns <- if(is.null(gr$n_space)) k else gr$n_space
       rho <- t$theta_starting[1]
