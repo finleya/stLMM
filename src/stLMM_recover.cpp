@@ -176,7 +176,7 @@ static SEXP recover_w_samples(void *data)
   SEXP out, outNames, w_samples_r, recover_iter_r, alpha_draws_r;
   double *wSamples, *wCurrent, *betaCurrent, *alphaCurrent, *resid;
   int *recoverIter;
-  int nRecover, r, i, j, draw, thetaOffset;
+  int nRecover, r, i, j, draw;
   int jointIid, nScalar, scalarCol, covCol, b, k, row, col;
   double value;
   const void *vmax_iter;
@@ -216,7 +216,7 @@ static SEXP recover_w_samples(void *data)
   }
   if(!Rf_isMatrix(d->processSigmaSamples) ||
      Rf_nrows(d->processSigmaSamples) != s->nSamples ||
-     Rf_ncols(d->processSigmaSamples) != s->nTerms){
+     Rf_ncols(d->processSigmaSamples) != s->nCovSets){
     Rf_error("sigma_sq_samples has incompatible dimensions");
   }
   if(!Rf_isMatrix(d->thetaSamples) ||
@@ -299,19 +299,17 @@ static SEXP recover_w_samples(void *data)
     } else if(!(s->tauSq > 0.0)){
       Rf_error("tau_sq_samples contains a non-positive value");
     }
-    thetaOffset = 0;
+    for(i = 0; i < s->nCovSets; i++){
+      ProcessCovariance *cov = s->covSets + i;
+      cov->sigmaSq = REAL(d->processSigmaSamples)[draw + s->nSamples * i];
+      if(!(cov->sigmaSq > 0.0))
+        Rf_error("sigma_sq_samples contains a non-positive value");
+      for(j = 0; j < cov->thetaDim; j++)
+        cov->theta[j] = REAL(d->thetaSamples)[draw + s->nSamples * (cov->thetaOffset + j)];
+    }
     for(i = 0; i < s->nTerms; i++){
       TermState *term = s->terms + i;
       GraphState *g = s->graphs + term->graphIndex;
-
-      term->sigmaSq = REAL(d->processSigmaSamples)[draw + s->nSamples * i];
-      if(!(term->sigmaSq > 0.0))
-        Rf_error("sigma_sq_samples contains a non-positive value");
-
-      for(j = 0; j < term->thetaDim; j++)
-        term->theta[j] = REAL(d->thetaSamples)[draw + s->nSamples * (thetaOffset + j)];
-      thetaOffset += term->thetaDim;
-
       if(g->type == GRAPH_NNGP)
         update_nngp_BF(s, g, term);
       else if(g->type == GRAPH_GP)

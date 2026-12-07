@@ -2,6 +2,20 @@
 # Term constructors
 ############################################################
 
+process_covariance_columns <- function(term, parameters){
+  if(!length(parameters)) return(character())
+  paste0(term$covariance_set$name %||% term$name, "_", parameters)
+}
+
+process_covariance_sample_names <- function(terms){
+  index <- vapply(terms, function(term) term$covariance_set$index, integer(1))
+  terms <- terms[order(index)]
+  list(sigma_sq = vapply(terms, process_covariance_columns, character(1),
+                         parameters = "sigma_sq", USE.NAMES = FALSE),
+       theta = unlist(lapply(terms, function(term)
+         process_covariance_columns(term, term$theta_names)), use.names = FALSE))
+}
+
 build_obs_index <- function(map){
 
   map <- as.integer(map)

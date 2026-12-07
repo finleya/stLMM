@@ -3,7 +3,7 @@ process_sigma_sq_draws <- function(object, term, draw_index){
     stop("error: process variance samples are missing from fitted object")
 
   sigma_names <- colnames(object$sigma_sq_samples)
-  sigma_col <- paste0(term$name, "_sigma_sq")
+  sigma_col <- process_covariance_columns(term, "sigma_sq")
 
   if(!is.null(sigma_names) && sigma_col %in% sigma_names)
     return(object$sigma_sq_samples[draw_index, sigma_col])
@@ -13,8 +13,11 @@ process_sigma_sq_draws <- function(object, term, draw_index){
   if(!is.null(sigma_names) && term$name %in% sigma_names)
     return(object$sigma_sq_samples[draw_index, term$name])
 
-  term_names <- vapply(object$backend$process_terms, `[[`, character(1), "name")
-  term_index <- match(term$name, term_names)
+  term_index <- term$covariance_set$index
+  if(is.null(term_index)){
+    term_names <- vapply(object$backend$process_terms, `[[`, character(1), "name")
+    term_index <- match(term$name, term_names)
+  }
   if(!is.na(term_index) && term_index <= ncol(object$sigma_sq_samples))
     return(object$sigma_sq_samples[draw_index, term_index])
 
@@ -1398,7 +1401,7 @@ simulate_ar1_prediction_nodes <- function(object,
                                           w_samples_ordered = NULL){
 
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  phi <- object$theta_samples[draw_index, paste0(term$name, "_phi")]
+  phi <- object$theta_samples[draw_index, process_covariance_columns(term, "phi")]
   if(is.null(w_samples_ordered))
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
@@ -1470,7 +1473,7 @@ simulate_gp_prediction_nodes <- function(object,
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- paste0(term$name, "_", term$theta_names)
+  theta_cols <- process_covariance_columns(term, term$theta_names)
 
   for(i in seq_len(n_draw)){
     theta <- as.numeric(object$theta_samples[draw_index[i], theta_cols, drop = FALSE])
@@ -1528,7 +1531,7 @@ simulate_nngp_prediction_nodes <- function(object,
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- paste0(term$name, "_", term$theta_names)
+  theta_cols <- process_covariance_columns(term, term$theta_names)
   theta <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
 
   storage.mode(support) <- "double"
@@ -1574,7 +1577,7 @@ simulate_nngp_prediction_nodes_joint <- function(object,
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- paste0(term$name, "_", term$theta_names)
+  theta_cols <- process_covariance_columns(term, term$theta_names)
   theta_draws <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
 
   support <- as.matrix(support)
@@ -1674,7 +1677,7 @@ simulate_nngp_prediction_nodes_vecchia <- function(object,
     w_samples_ordered <- object$w_samples_ordered %||% object$w_samples
   w_fit <- w_samples_ordered[[term$name]][recover_row, , drop = FALSE]
   sigma_sq <- process_sigma_sq_draws(object, term, draw_index)
-  theta_cols <- paste0(term$name, "_", term$theta_names)
+  theta_cols <- process_covariance_columns(term, term$theta_names)
   theta <- object$theta_samples[draw_index, theta_cols, drop = FALSE]
 
   storage.mode(coords_all) <- "double"

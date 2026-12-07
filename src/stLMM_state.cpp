@@ -286,7 +286,7 @@ void init_graph_state_from_backend(GraphState *g, SEXP graph_r)
   }
 }
 
-void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGraphs, SEXP term_r, int n)
+static void init_term_state_from_backend(TermState *term, ProcessCovariance *cov, GraphState *graphs, int nGraphs, SEXP term_r, int n)
 {
   SEXP map_r, obsIndx_r, node_nobs_r, obsLU_r, x_r;
   SEXP sigma_start_r, sigma_tune_r, sigma_ig_r, sigma_prior_r;
@@ -294,10 +294,12 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
   SEXP theta_prior_r, theta_prior_dim_r;
   const char *termTypeName, *covModelName;
   GraphState *g;
+  double sigmaShape = 2.0, sigmaScale = 1.0;
   int *obsLU;
   int i;
 
   std::memset(term, 0, sizeof(TermState));
+  term->cov = cov;
 
   term->name = as_char_scalar(getListElement(term_r, "name"), "term$name");
   term->label = as_char_scalar(getListElement(term_r, "label"), "term$label");
@@ -326,13 +328,8 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
   if(term->nNode != g->nNode)
     Rf_error("term$n_node does not match linked graph node count");
 
-  term->sigmaSq = 1.0;
-  term->sigmaSqTune = 0.1;
-  term->sigmaSqShape = 2.0;
-  term->sigmaSqScale = 1.0;
-  term->sigmaSqPrior.family = PRIOR_IG;
-  term->sigmaSqPrior.p1 = 2.0;
-  term->sigmaSqPrior.p2 = 1.0;
+  cov->sigmaSq = 1.0;
+  cov->sigmaSqTune = 0.1;
 
   /* indexing */
   map_r = getListElement(term_r, "map");
@@ -390,25 +387,25 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
   sigma_prior_r = getListElement(term_r, "sigma_sq_prior");
 
   if(sigma_start_r != R_NilValue)
-    term->sigmaSq = as_real_scalar_strict(sigma_start_r, "term$sigma_sq_starting");
-  if(!(term->sigmaSq > 0.0))
+    cov->sigmaSq = as_real_scalar_strict(sigma_start_r, "term$sigma_sq_starting");
+  if(!(cov->sigmaSq > 0.0))
     Rf_error("term$sigma_sq_starting must be positive");
 
   if(sigma_tune_r != R_NilValue)
-    term->sigmaSqTune = as_real_scalar_strict(sigma_tune_r, "term$sigma_sq_tuning");
-  if(term->sigmaSqTune < 0.0)
+    cov->sigmaSqTune = as_real_scalar_strict(sigma_tune_r, "term$sigma_sq_tuning");
+  if(cov->sigmaSqTune < 0.0)
     Rf_error("term$sigma_sq_tuning must be nonnegative");
 
   if(sigma_ig_r != R_NilValue){
     if(TYPEOF(sigma_ig_r) != REALSXP || LENGTH(sigma_ig_r) != 2)
       Rf_error("term$sigma_sq_IG malformed");
-    term->sigmaSqShape = REAL(sigma_ig_r)[0];
-    term->sigmaSqScale = REAL(sigma_ig_r)[1];
+    sigmaShape = REAL(sigma_ig_r)[0];
+    sigmaScale = REAL(sigma_ig_r)[1];
   }
-  if(!(term->sigmaSqShape > 0.0 && term->sigmaSqScale > 0.0))
+  if(!(sigmaShape > 0.0 && sigmaScale > 0.0))
     Rf_error("term$sigma_sq_IG parameters must be positive");
-  term->sigmaSqPrior = parse_prior_spec(sigma_prior_r, "term$sigma_sq_prior",
-                                        PRIOR_IG, term->sigmaSqShape, term->sigmaSqScale);
+  cov->sigmaSqPrior = parse_prior_spec(sigma_prior_r, "term$sigma_sq_prior",
+                                        PRIOR_IG, sigmaShape, sigmaScale);
 
   /* NNGP and GP share the same correlation-model / theta parsing */
   if(g->type == GRAPH_NNGP || g->type == GRAPH_GP){
@@ -418,22 +415,22 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
     if(term->covModelIndex < 0)
       Rf_error("unknown correlation model '%s'", covModelName);
 
-    term->thetaDim = get_cor_model_nTheta(term->covModelIndex);
+    cov->thetaDim = get_cor_model_nTheta(term->covModelIndex);
     term->corFun = get_cor_fun(term->covModelIndex);
     term->distanceMode = get_cor_model_info(term->covModelIndex)->distanceMode;
 
-    term->theta = (double*)R_alloc(term->thetaDim, sizeof(double));
-    term->thetaTune = (double*)R_alloc(term->thetaDim, sizeof(double));
-    term->thetaLower = (double*)R_alloc(term->thetaDim, sizeof(double));
-    term->thetaUpper = (double*)R_alloc(term->thetaDim, sizeof(double));
-    term->thetaPrior = (PriorSpec*)R_alloc(term->thetaDim, sizeof(PriorSpec));
+    cov->theta = (double*)R_alloc(cov->thetaDim, sizeof(double));
+    cov->thetaTune = (double*)R_alloc(cov->thetaDim, sizeof(double));
+    cov->thetaLower = (double*)R_alloc(cov->thetaDim, sizeof(double));
+    cov->thetaUpper = (double*)R_alloc(cov->thetaDim, sizeof(double));
+    cov->thetaPrior = (PriorSpec*)R_alloc(cov->thetaDim, sizeof(PriorSpec));
 
     theta_start_r  = getListElement(term_r, "theta_starting");
     theta_tune_r   = getListElement(term_r, "theta_tuning");
     theta_bounds_r = getListElement(term_r, "theta_bounds");
     theta_prior_r  = getListElement(term_r, "theta_prior");
 
-    if(theta_tune_r == R_NilValue || TYPEOF(theta_tune_r) != REALSXP || LENGTH(theta_tune_r) != term->thetaDim)
+    if(theta_tune_r == R_NilValue || TYPEOF(theta_tune_r) != REALSXP || LENGTH(theta_tune_r) != cov->thetaDim)
       Rf_error(g->type == GRAPH_NNGP ?
                "term$theta_tuning malformed for nngp term" :
                "term$theta_tuning malformed for gp term");
@@ -449,7 +446,7 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
                "term$theta_bounds must be a matrix for nngp term" :
                "term$theta_bounds must be a matrix for gp term");
 
-    if(INTEGER(theta_bounds_dim_r)[0] != term->thetaDim || INTEGER(theta_bounds_dim_r)[1] != 2)
+    if(INTEGER(theta_bounds_dim_r)[0] != cov->thetaDim || INTEGER(theta_bounds_dim_r)[1] != 2)
       Rf_error(g->type == GRAPH_NNGP ?
                "term$theta_bounds has wrong dimensions for nngp term" :
                "term$theta_bounds has wrong dimensions for gp term");
@@ -465,30 +462,30 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
                "term$theta_prior must be a matrix for nngp term" :
                "term$theta_prior must be a matrix for gp term");
 
-    if(INTEGER(theta_prior_dim_r)[0] != term->thetaDim || INTEGER(theta_prior_dim_r)[1] != 6)
+    if(INTEGER(theta_prior_dim_r)[0] != cov->thetaDim || INTEGER(theta_prior_dim_r)[1] != 6)
       Rf_error(g->type == GRAPH_NNGP ?
                "term$theta_prior has wrong dimensions for nngp term" :
                "term$theta_prior has wrong dimensions for gp term");
 
-    for(i = 0; i < term->thetaDim; i++){
-      term->thetaLower[i] = REAL(theta_bounds_r)[i];
-      term->thetaUpper[i] = REAL(theta_bounds_r)[i + term->thetaDim];
-      term->thetaPrior[i].family = (int)REAL(theta_prior_r)[i];
-      term->thetaPrior[i].p1 = REAL(theta_prior_r)[i + term->thetaDim];
-      term->thetaPrior[i].p2 = REAL(theta_prior_r)[i + 2 * term->thetaDim];
+    for(i = 0; i < cov->thetaDim; i++){
+      cov->thetaLower[i] = REAL(theta_bounds_r)[i];
+      cov->thetaUpper[i] = REAL(theta_bounds_r)[i + cov->thetaDim];
+      cov->thetaPrior[i].family = (int)REAL(theta_prior_r)[i];
+      cov->thetaPrior[i].p1 = REAL(theta_prior_r)[i + cov->thetaDim];
+      cov->thetaPrior[i].p2 = REAL(theta_prior_r)[i + 2 * cov->thetaDim];
     }
 
-    if(theta_start_r == R_NilValue || TYPEOF(theta_start_r) != REALSXP || LENGTH(theta_start_r) != term->thetaDim)
+    if(theta_start_r == R_NilValue || TYPEOF(theta_start_r) != REALSXP || LENGTH(theta_start_r) != cov->thetaDim)
       Rf_error(g->type == GRAPH_NNGP ?
                "term$theta_starting malformed for nngp term" :
                "term$theta_starting malformed for gp term");
 
-    for(i = 0; i < term->thetaDim; i++){
-      term->theta[i] = REAL(theta_start_r)[i];
-      term->thetaTune[i] = REAL(theta_tune_r)[i];
+    for(i = 0; i < cov->thetaDim; i++){
+      cov->theta[i] = REAL(theta_start_r)[i];
+      cov->thetaTune[i] = REAL(theta_tune_r)[i];
 
-      if(term->thetaTune[i] > 0.0 &&
-         !(term->thetaLower[i] < term->theta[i] && term->theta[i] < term->thetaUpper[i])){
+      if(cov->thetaTune[i] > 0.0 &&
+         !(cov->thetaLower[i] < cov->theta[i] && cov->theta[i] < cov->thetaUpper[i])){
         Rf_error(g->type == GRAPH_NNGP ?
                  "term$theta_starting must lie strictly inside bounds for nngp term" :
                  "term$theta_starting must lie strictly inside bounds for gp term");
@@ -513,17 +510,17 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
     theta_prior_r  = getListElement(term_r, "theta_prior");
 
     term->covModelIndex = -1;
-    term->thetaDim = 1;
+    cov->thetaDim = 1;
     term->distanceMode = 0;
 
-    term->theta = (double*)R_alloc(1, sizeof(double));
-    term->thetaTune = (double*)R_alloc(1, sizeof(double));
-    term->thetaLower = (double*)R_alloc(1, sizeof(double));
-    term->thetaUpper = (double*)R_alloc(1, sizeof(double));
-    term->thetaPrior = (PriorSpec*)R_alloc(1, sizeof(PriorSpec));
+    cov->theta = (double*)R_alloc(1, sizeof(double));
+    cov->thetaTune = (double*)R_alloc(1, sizeof(double));
+    cov->thetaLower = (double*)R_alloc(1, sizeof(double));
+    cov->thetaUpper = (double*)R_alloc(1, sizeof(double));
+    cov->thetaPrior = (PriorSpec*)R_alloc(1, sizeof(PriorSpec));
 
-    term->theta[0] = as_real_scalar_strict(theta_start_r, "term$theta_starting");
-    term->thetaTune[0] = as_real_scalar_strict(theta_tune_r, "term$theta_tuning");
+    cov->theta[0] = as_real_scalar_strict(theta_start_r, "term$theta_starting");
+    cov->thetaTune[0] = as_real_scalar_strict(theta_tune_r, "term$theta_tuning");
 
     if(theta_bounds_r == R_NilValue || TYPEOF(theta_bounds_r) != REALSXP)
       Rf_error("term$theta_bounds malformed for ar1 term");
@@ -533,13 +530,13 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
     if(INTEGER(theta_bounds_dim_r)[0] != 1 || INTEGER(theta_bounds_dim_r)[1] != 2)
       Rf_error("term$theta_bounds has wrong dimensions for ar1 term");
 
-    term->thetaLower[0] = REAL(theta_bounds_r)[0];
-    term->thetaUpper[0] = REAL(theta_bounds_r)[1];
-    term->thetaPrior[0] = parse_prior_spec(theta_prior_r, "term$theta_prior",
+    cov->thetaLower[0] = REAL(theta_bounds_r)[0];
+    cov->thetaUpper[0] = REAL(theta_bounds_r)[1];
+    cov->thetaPrior[0] = parse_prior_spec(theta_prior_r, "term$theta_prior",
                                            PRIOR_UNIFORM, 0.0, 0.0);
 
-    if(term->thetaTune[0] > 0.0 &&
-       !(term->thetaLower[0] < term->theta[0] && term->theta[0] < term->thetaUpper[0]))
+    if(cov->thetaTune[0] > 0.0 &&
+       !(cov->thetaLower[0] < cov->theta[0] && cov->theta[0] < cov->thetaUpper[0]))
       Rf_error("term$theta_starting must lie strictly inside bounds for ar1 term");
   }
   else if(g->type == GRAPH_CAR || g->type == GRAPH_DAGAR){
@@ -548,15 +545,15 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
     theta_bounds_r = getListElement(term_r, "theta_bounds");
     theta_prior_r  = getListElement(term_r, "theta_prior");
 
-    term->thetaDim = 1;
-    term->theta = (double*)R_alloc(1, sizeof(double));
-    term->thetaTune = (double*)R_alloc(1, sizeof(double));
-    term->thetaLower = (double*)R_alloc(1, sizeof(double));
-    term->thetaUpper = (double*)R_alloc(1, sizeof(double));
-    term->thetaPrior = (PriorSpec*)R_alloc(1, sizeof(PriorSpec));
+    cov->thetaDim = 1;
+    cov->theta = (double*)R_alloc(1, sizeof(double));
+    cov->thetaTune = (double*)R_alloc(1, sizeof(double));
+    cov->thetaLower = (double*)R_alloc(1, sizeof(double));
+    cov->thetaUpper = (double*)R_alloc(1, sizeof(double));
+    cov->thetaPrior = (PriorSpec*)R_alloc(1, sizeof(PriorSpec));
 
-    term->theta[0] = as_real_scalar_strict(theta_start_r, "term$theta_starting");
-    term->thetaTune[0] = as_real_scalar_strict(theta_tune_r, "term$theta_tuning");
+    cov->theta[0] = as_real_scalar_strict(theta_start_r, "term$theta_starting");
+    cov->thetaTune[0] = as_real_scalar_strict(theta_tune_r, "term$theta_tuning");
 
     if(theta_bounds_r == R_NilValue || TYPEOF(theta_bounds_r) != REALSXP)
       Rf_error(g->type == GRAPH_DAGAR ?
@@ -572,17 +569,17 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
                "term$theta_bounds has wrong dimensions for dagar term" :
                "term$theta_bounds has wrong dimensions for car term");
 
-    term->thetaLower[0] = REAL(theta_bounds_r)[0];
-    term->thetaUpper[0] = REAL(theta_bounds_r)[1];
-    term->thetaPrior[0] = parse_prior_spec(theta_prior_r, "term$theta_prior",
+    cov->thetaLower[0] = REAL(theta_bounds_r)[0];
+    cov->thetaUpper[0] = REAL(theta_bounds_r)[1];
+    cov->thetaPrior[0] = parse_prior_spec(theta_prior_r, "term$theta_prior",
                                            PRIOR_UNIFORM, 0.0, 0.0);
 
-    if(term->thetaTune[0] > 0.0 &&
-       !(term->thetaLower[0] < term->theta[0] && term->theta[0] < term->thetaUpper[0]))
+    if(cov->thetaTune[0] > 0.0 &&
+       !(cov->thetaLower[0] < cov->theta[0] && cov->theta[0] < cov->thetaUpper[0]))
       Rf_error(g->type == GRAPH_DAGAR ?
                "term$theta_starting must lie strictly inside bounds for dagar term" :
                "term$theta_starting must lie strictly inside bounds for car term");
-    if(term->theta[0] <= 0.0 || term->theta[0] >= 1.0)
+    if(cov->theta[0] <= 0.0 || cov->theta[0] >= 1.0)
       Rf_error(g->type == GRAPH_DAGAR ?
                "term$theta_starting rho must lie in (0,1) for dagar term" :
                "term$theta_starting rho must lie in (0,1) for car term");
@@ -595,14 +592,14 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
     const char *time_term_name = (g->type == GRAPH_DAGAR_TIME) ? "dagar_time" : "car_time";
 
     term->covModelIndex = -1;
-    term->thetaDim = 2;
+    cov->thetaDim = 2;
     term->distanceMode = 0;
 
-    term->theta = (double*)R_alloc(2, sizeof(double));
-    term->thetaTune = (double*)R_alloc(2, sizeof(double));
-    term->thetaLower = (double*)R_alloc(2, sizeof(double));
-    term->thetaUpper = (double*)R_alloc(2, sizeof(double));
-    term->thetaPrior = (PriorSpec*)R_alloc(2, sizeof(PriorSpec));
+    cov->theta = (double*)R_alloc(2, sizeof(double));
+    cov->thetaTune = (double*)R_alloc(2, sizeof(double));
+    cov->thetaLower = (double*)R_alloc(2, sizeof(double));
+    cov->thetaUpper = (double*)R_alloc(2, sizeof(double));
+    cov->thetaPrior = (PriorSpec*)R_alloc(2, sizeof(PriorSpec));
 
     if(theta_start_r == R_NilValue || TYPEOF(theta_start_r) != REALSXP || LENGTH(theta_start_r) != 2)
       Rf_error("term$theta_starting malformed for %s term", time_term_name);
@@ -624,24 +621,24 @@ void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGrap
       Rf_error("term$theta_prior has wrong dimensions for %s term", time_term_name);
 
     for(i = 0; i < 2; i++){
-      term->theta[i] = REAL(theta_start_r)[i];
-      term->thetaTune[i] = REAL(theta_tune_r)[i];
-      term->thetaLower[i] = REAL(theta_bounds_r)[i];
-      term->thetaUpper[i] = REAL(theta_bounds_r)[i + 2];
-      term->thetaPrior[i].family = (int)REAL(theta_prior_r)[i];
-      term->thetaPrior[i].p1 = REAL(theta_prior_r)[i + 2];
-      term->thetaPrior[i].p2 = REAL(theta_prior_r)[i + 4];
-      if(term->thetaTune[i] > 0.0 &&
-         !(term->thetaLower[i] < term->theta[i] && term->theta[i] < term->thetaUpper[i]))
+      cov->theta[i] = REAL(theta_start_r)[i];
+      cov->thetaTune[i] = REAL(theta_tune_r)[i];
+      cov->thetaLower[i] = REAL(theta_bounds_r)[i];
+      cov->thetaUpper[i] = REAL(theta_bounds_r)[i + 2];
+      cov->thetaPrior[i].family = (int)REAL(theta_prior_r)[i];
+      cov->thetaPrior[i].p1 = REAL(theta_prior_r)[i + 2];
+      cov->thetaPrior[i].p2 = REAL(theta_prior_r)[i + 4];
+      if(cov->thetaTune[i] > 0.0 &&
+         !(cov->thetaLower[i] < cov->theta[i] && cov->theta[i] < cov->thetaUpper[i]))
         Rf_error("term$theta_starting must lie strictly inside bounds for %s term", time_term_name);
     }
-    if(term->theta[0] <= 0.0 || term->theta[0] >= 1.0)
+    if(cov->theta[0] <= 0.0 || cov->theta[0] >= 1.0)
       Rf_error("term$theta_starting rho must lie in (0,1) for %s term", time_term_name);
     if(g->timeModel == TIME_MODEL_AR1){
-      if(std::fabs(term->theta[1]) >= 1.0)
+      if(std::fabs(cov->theta[1]) >= 1.0)
         Rf_error("term$theta_starting phi must lie in (-1,1) for %s term", time_term_name);
     } else if(g->timeModel == TIME_MODEL_EXP){
-      if(term->theta[1] <= 0.0)
+      if(cov->theta[1] <= 0.0)
         Rf_error("term$theta_starting lambda must be positive for exp %s term", time_term_name);
     }
   }
@@ -1529,6 +1526,9 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
 
   s->graphs = (GraphState*)R_alloc(s->nGraphs, sizeof(GraphState));
   s->terms = (TermState*)R_alloc(s->nTerms, sizeof(TermState));
+  s->nCovSets = s->nTerms;
+  s->covSets = (ProcessCovariance*)R_alloc(s->nCovSets, sizeof(ProcessCovariance));
+  std::memset(s->covSets, 0, s->nCovSets * sizeof(ProcessCovariance));
   s->nThetaTotal = 0;
   s->covParamAccept = 0;
   s->covParamAttempts = 0;
@@ -1543,8 +1543,18 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
     init_graph_state_from_backend(s->graphs + i, VECTOR_ELT(graphs_r, i));
   
   for(i = 0; i < s->nTerms; i++){
-    init_term_state_from_backend(s->terms + i, s->graphs, s->nGraphs, VECTOR_ELT(terms_r, i), s->n);
+    SEXP term_r = VECTOR_ELT(terms_r, i);
+    SEXP set = getListElement(term_r, "covariance_set");
+    // Older saved backends stored sets in formula order.
+    int index = set == R_NilValue ? i : as_int_scalar(getListElement(set, "index"), "covariance set index") - 1;
+    if(index < 0 || index >= s->nCovSets || s->covSets[index].name != NULL)
+      Rf_error("invalid or duplicate process covariance set index");
+    ProcessCovariance *cov = s->covSets + index;
     TermState *term = s->terms + i;
+    init_term_state_from_backend(term, cov, s->graphs, s->nGraphs, term_r, s->n);
+    cov->index = index;
+    cov->termIndex = i;
+    cov->name = set == R_NilValue ? term->name : as_char_scalar(getListElement(set, "name"), "covariance set name");
     SEXP ratio = getListElement(VECTOR_ELT(terms_r, i), "power_log_ratio");
     if(ratio != R_NilValue){
       term->powerIndex = as_int_scalar(getListElement(VECTOR_ELT(terms_r, i), "power_index"), "term power index") - 1;
@@ -1557,7 +1567,10 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
     }
     s->terms[i].wOffset = s->qLatTotal;
     s->qLatTotal += s->terms[i].qLat;
-    s->nThetaTotal += s->terms[i].thetaDim;
+  }
+  for(i = 0; i < s->nCovSets; i++){
+    s->covSets[i].thetaOffset = s->nThetaTotal;
+    s->nThetaTotal += s->covSets[i].thetaDim;
   }
 
   SEXP iidPower = getListElement(backend_r, "iid_power_obs");
@@ -1611,12 +1624,12 @@ void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid)
 
     info = get_cor_model_info(s->terms[i].covModelIndex);
     if(std::strcmp(info->name, "matern") == 0){
-      double nuUpper = s->terms[i].thetaUpper[1];
+      double nuUpper = s->terms[i].cov->thetaUpper[1];
       double nuWorkMax = nuUpper;
       int nb;
 
-      if(!R_FINITE(nuWorkMax) || s->terms[i].theta[1] > nuWorkMax)
-        nuWorkMax = s->terms[i].theta[1];
+      if(!R_FINITE(nuWorkMax) || s->terms[i].cov->theta[1] > nuWorkMax)
+        nuWorkMax = s->terms[i].cov->theta[1];
 
       if(!R_FINITE(nuWorkMax) || nuWorkMax <= 0.0)
         Rf_error("matern nngp term requires finite positive nu values");
@@ -1789,7 +1802,9 @@ static int raw_metropolis_block_id(SamplerState *s, CovProposalState *p, int par
   int type, term;
 
   type = p->paramType[param];
-  term = p->paramTerm[param];
+  term = p->paramOwner[param];
+  if(type == 1 || type == 2)
+    term = s->covSets[term].termIndex;
 
   if(s->metropolisBlocking == 5)
     return param;
@@ -1906,7 +1921,7 @@ static void assign_cov_proposal_blocks(SamplerState *s, CovProposalState *p)
     for(i = 0; i < blk->dim; i++){
       int gi = blk->paramIndex[i];
       if(blk->conditionalIidPowerOnly){
-        const int k = p->paramTerm[gi];
+        const int k = p->paramOwner[gi];
         blk->conditionalIidPowerOnly = p->paramType[gi] == COV_POWER && k != s->residPower;
         for(int t = 0; t < s->nTerms && blk->conditionalIidPowerOnly; t++)
           if(s->terms[t].powerRatio && s->terms[t].powerIndex == k)
@@ -1930,8 +1945,8 @@ void init_cov_proposal_state(SamplerState *s)
   p = &s->covProp;
   std::memset(p, 0, sizeof(CovProposalState));
 
-  p->sigmaSq = (double*)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double));
-  p->theta = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
+  p->sigmaSq = (double*)R_alloc(s->nCovSets > 0 ? s->nCovSets : 1, sizeof(double));
+  p->theta = (double**)R_alloc(s->nCovSets > 0 ? s->nCovSets : 1, sizeof(double*));
   p->B = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
   p->F = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
   p->Q = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
@@ -1962,12 +1977,12 @@ void init_cov_proposal_state(SamplerState *s)
       if(s->residualVarianceTune[j] > 0.0)
         p->dim++;
   }
-  for(t = 0; t < s->nTerms; t++){
-    TermState *term = s->terms + t;
-    if(term->sigmaSqTune > 0.0)
+  for(t = 0; t < s->nCovSets; t++){
+    ProcessCovariance *cov = s->covSets + t;
+    if(cov->sigmaSqTune > 0.0)
       p->dim++;
-    for(j = 0; j < term->thetaDim; j++)
-      if(term->thetaTune[j] > 0.0)
+    for(j = 0; j < cov->thetaDim; j++)
+      if(cov->thetaTune[j] > 0.0)
         p->dim++;
   }
   if(s->iidMetropolis){
@@ -1982,7 +1997,7 @@ void init_cov_proposal_state(SamplerState *s)
     }
   }
   p->paramType = (int*)R_alloc(p->dim > 0 ? p->dim : 1, sizeof(int));
-  p->paramTerm = (int*)R_alloc(p->dim > 0 ? p->dim : 1, sizeof(int));
+  p->paramOwner = (int*)R_alloc(p->dim > 0 ? p->dim : 1, sizeof(int));
   p->paramTheta = (int*)R_alloc(p->dim > 0 ? p->dim : 1, sizeof(int));
   p->paramBlock = (int*)R_alloc(p->dim > 0 ? p->dim : 1, sizeof(int));
   p->nBlocks = 0;
@@ -2053,7 +2068,7 @@ void init_cov_proposal_state(SamplerState *s)
   if(s->residualModel == 0 && s->tauTune > 0.0){
     p->Sigma0[k + p->dim * k] = s->tauTune * s->tauTune;
     p->paramType[k] = 0;
-    p->paramTerm[k] = -1;
+    p->paramOwner[k] = -1;
     p->paramTheta[k] = -1;
     k++;
   }
@@ -2061,7 +2076,7 @@ void init_cov_proposal_state(SamplerState *s)
   for(j = 0; j < s->nPower; j++){
     p->Sigma0[k + p->dim * k] = s->powers[j].tune * s->powers[j].tune;
     p->paramType[k] = COV_POWER;
-    p->paramTerm[k] = j;
+    p->paramOwner[k] = j;
     p->paramTheta[k] = -1;
     k++;
   }
@@ -2071,38 +2086,40 @@ void init_cov_proposal_state(SamplerState *s)
       if(s->residualVarianceTune[j] > 0.0){
         p->Sigma0[k + p->dim * k] = s->residualVarianceTune[j] * s->residualVarianceTune[j];
         p->paramType[k] = 3;
-        p->paramTerm[k] = j;
+        p->paramOwner[k] = j;
         p->paramTheta[k] = -1;
         k++;
       }
     }
   }
 
-  for(t = 0; t < s->nTerms; t++){
-    TermState *term = s->terms + t;
-    GraphState *g = s->graphs + term->graphIndex;
+  for(t = 0; t < s->nCovSets; t++){
+    ProcessCovariance *cov = s->covSets + t;
 
-    p->sigmaSq[t] = term->sigmaSq;
-    if(term->sigmaSqTune > 0.0){
-      p->Sigma0[k + p->dim * k] = term->sigmaSqTune * term->sigmaSqTune;
+    p->sigmaSq[t] = cov->sigmaSq;
+    if(cov->sigmaSqTune > 0.0){
+      p->Sigma0[k + p->dim * k] = cov->sigmaSqTune * cov->sigmaSqTune;
       p->paramType[k] = 1;
-      p->paramTerm[k] = t;
+      p->paramOwner[k] = t;
       p->paramTheta[k] = -1;
       k++;
     }
 
-    p->theta[t] = (double*)R_alloc(term->thetaDim > 0 ? term->thetaDim : 1, sizeof(double));
-    for(j = 0; j < term->thetaDim; j++){
-      p->theta[t][j] = term->theta[j];
-      if(term->thetaTune[j] > 0.0){
-        p->Sigma0[k + p->dim * k] = term->thetaTune[j] * term->thetaTune[j];
+    p->theta[t] = (double*)R_alloc(cov->thetaDim > 0 ? cov->thetaDim : 1, sizeof(double));
+    for(j = 0; j < cov->thetaDim; j++){
+      p->theta[t][j] = cov->theta[j];
+      if(cov->thetaTune[j] > 0.0){
+        p->Sigma0[k + p->dim * k] = cov->thetaTune[j] * cov->thetaTune[j];
         p->paramType[k] = 2;
-        p->paramTerm[k] = t;
+        p->paramOwner[k] = t;
         p->paramTheta[k] = j;
         k++;
       }
     }
-
+  }
+  for(t = 0; t < s->nTerms; t++){
+    TermState *term = s->terms + t;
+    GraphState *g = s->graphs + term->graphIndex;
     p->B[t] = NULL;
     p->F[t] = NULL;
     p->Q[t] = NULL;
@@ -2133,7 +2150,7 @@ void init_cov_proposal_state(SamplerState *s)
          (s->collapseIid || s->sigmaSqREPrior[t].family != PRIOR_IG)){
         p->Sigma0[k + p->dim * k] = s->sigmaSqRETune[t] * s->sigmaSqRETune[t];
         p->paramType[k] = 4;
-        p->paramTerm[k] = t;
+        p->paramOwner[k] = t;
         p->paramTheta[k] = -1;
         k++;
       }
@@ -2143,7 +2160,7 @@ void init_cov_proposal_state(SamplerState *s)
           if(s->reCovTune[t][coord] > 0.0){
             p->Sigma0[k + p->dim * k] = s->reCovTune[t][coord] * s->reCovTune[t][coord];
             p->paramType[k] = 5;
-            p->paramTerm[k] = t;
+            p->paramOwner[k] = t;
             p->paramTheta[k] = row + dim * col;
             k++;
           }

@@ -119,6 +119,18 @@ inline bool ar1_has_transition(const GraphState *g, int left)
   return !g->ar1Group || g->ar1Group[left] == g->ar1Group[left + 1];
 }
 
+// One entry per process covariance parameter set. The index is also its
+// variance sample column. thetaOffset locates its correlation sample columns.
+typedef struct {
+  int index, termIndex, thetaOffset;
+  const char *name;
+  double sigmaSq, sigmaSqTune;
+  PriorSpec sigmaSqPrior;
+  int thetaDim;
+  double *theta, *thetaTune, *thetaLower, *thetaUpper;
+  PriorSpec *thetaPrior;
+} ProcessCovariance;
+
 typedef struct {
   const char *name;
   const char *label;
@@ -129,14 +141,10 @@ typedef struct {
   int qLat;
   int wOffset;
 
+  ProcessCovariance *cov;
   int covModelIndex;
   corFunPtr corFun;
-  int thetaDim;
   int distanceMode;
-  double *theta;
-  double *thetaTune;
-  double *thetaLower;
-  double *thetaUpper;
   double *B;
   double *F;
   double *Q;
@@ -152,13 +160,6 @@ typedef struct {
   double *scale;
   const double *powerRatio;
   int powerIndex;
-
-  double sigmaSq;
-  double sigmaSqTune;
-  double sigmaSqShape;
-  double sigmaSqScale;
-  PriorSpec sigmaSqPrior;
-  PriorSpec *thetaPrior;
 
   /*
     Cached indices into the global M_lat@x array.
@@ -242,7 +243,7 @@ typedef struct {
   int initialized;
   int dim;
   int *paramType;
-  int *paramTerm;
+  int *paramOwner;  // process set, residual group, scale parameter or IID block
   int *paramTheta;
   int *paramBlock;
   int nBlocks;
@@ -393,6 +394,8 @@ typedef struct {
 
   GraphState *graphs;
   TermState *terms;
+  int nCovSets;
+  ProcessCovariance *covSets;
 
   /*
     The old dense qLatTotal x qLatTotal lookup map is intentionally not used.
@@ -581,7 +584,6 @@ void update_probit_working_model(SamplerState *s,
                                  const double *w);
 
 void init_graph_state_from_backend(GraphState *g, SEXP graph_r);
-void init_term_state_from_backend(TermState *term, GraphState *graphs, int nGraphs, SEXP term_r, int n);
 void init_sampler_state(SamplerState *s, SEXP backend_r, int collapseIid = 0);
 void free_cov_proposal_state(SamplerState *s);
 void free_sampler_state(SamplerState *s);

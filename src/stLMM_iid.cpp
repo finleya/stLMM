@@ -31,7 +31,7 @@ int update_iid_variance_block(SamplerState *s, CovProposalBlock *block)
   p = &s->covProp;
   current = 0.0;
   for(j = 0; j < block->dim; j++){
-    b = p->paramTerm[block->paramIndex[j]];
+    b = p->paramOwner[block->paramIndex[j]];
     current += log_iid_variance_target(s, b, s->sigmaSqRE[b]);
   }
   if(!R_FINITE(current))
@@ -39,7 +39,7 @@ int update_iid_variance_block(SamplerState *s, CovProposalBlock *block)
   draw_adaptive_cov_block_proposal(s, block);
   proposal = 0.0;
   for(j = 0; j < block->dim; j++){
-    b = p->paramTerm[block->paramIndex[j]];
+    b = p->paramOwner[block->paramIndex[j]];
     proposal += log_iid_variance_target(s, b, p->sigmaSqRE[b]);
   }
   if(!R_FINITE(proposal))
@@ -47,7 +47,7 @@ int update_iid_variance_block(SamplerState *s, CovProposalBlock *block)
   if(std::log(runif(0.0, 1.0)) >= proposal - current)
     return 0;
   for(j = 0; j < block->dim; j++){
-    b = p->paramTerm[block->paramIndex[j]];
+    b = p->paramOwner[block->paramIndex[j]];
     s->sigmaSqRE[b] = p->sigmaSqRE[b];
   }
   return 1;

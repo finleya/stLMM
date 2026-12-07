@@ -43,8 +43,8 @@ static double nngp_matern_cor_eval(TermState *term, double h, double *bk)
 {
   double phi, nu, x, val;
 
-  phi = term->theta[0];
-  nu = term->theta[1];
+  phi = term->cov->theta[0];
+  nu = term->cov->theta[1];
   x = phi * h;
 
   if(x <= 0.0)
@@ -129,14 +129,14 @@ void update_nngp_BF(SamplerState *s, GraphState *g, TermState *term)
       h = graph_distance(g, term, i, j, &u);
       c[k] = sigmaRef * (isMatern ?
                          nngp_matern_cor_eval(term, h, bk) :
-                         term->corFun(term->theta, h, u, spatialDim));
+                         term->corFun(term->cov->theta, h, u, spatialDim));
 
       for(l = 0; l <= k; l++){
         jl = g->nnIndx[start + l];
         hl = graph_distance(g, term, j, jl, &ul);
         C[k + m * l] = sigmaRef * (isMatern ?
                                    nngp_matern_cor_eval(term, hl, bk) :
-                                   term->corFun(term->theta, hl, ul, spatialDim));
+                                   term->corFun(term->cov->theta, hl, ul, spatialDim));
       }
     }
 
@@ -205,7 +205,7 @@ void update_gp_Q(SamplerState *s, GraphState *g, TermState *term)
   if(term->corFun == NULL)
     Rf_error("update_gp_Q: NULL correlation function pointer");
 
-  if(term->sigmaSq <= 0.0)
+  if(term->cov->sigmaSq <= 0.0)
     Rf_error("update_gp_Q requires sigmaSq > 0");
 
   nNode = term->nNode;
@@ -227,7 +227,7 @@ void update_gp_Q(SamplerState *s, GraphState *g, TermState *term)
 
     for(i = j + 1; i < nNode; i++){
       h = graph_distance(g, term, i, j, &u);
-      corVal = term->corFun(term->theta, h, u, graph_spatial_dim(g, term));
+      corVal = term->corFun(term->cov->theta, h, u, graph_spatial_dim(g, term));
 
       if(!R_finite(corVal))
         Rf_error("update_gp_Q: non-finite correlation value");
@@ -260,13 +260,13 @@ void update_gp_Q(SamplerState *s, GraphState *g, TermState *term)
     Rf_error("update_gp_Q: dpotri failed with info=%d", info);
 
   /* Scale lower triangle to Q = sigmaSq^{-1} R^{-1} */
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
   for(j = 0; j < nNode; j++){
     for(i = j; i < nNode; i++)
       term->Q[i + ldq * j] *= sigmaSqInv;
   }
 
-  term->logDetQ = -((double)nNode) * std::log(term->sigmaSq) - logDetR;
+  term->logDetQ = -((double)nNode) * std::log(term->cov->sigmaSq) - logDetR;
 }
 
 /*==========================================================================*/
@@ -422,11 +422,11 @@ int logdet_car_Q_sparse_try(SamplerState *s, TermState *term, GraphState *g, dou
 
   init_car_Q_sparse_cache(s, term, g);
 
-  rho = term->theta[0];
+  rho = term->cov->theta[0];
   if(rho <= 0.0 || rho >= 1.0)
     return 0;
 
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
   Qx = (double*)term->carQ->x;
   nz = (int)term->carQ->nzmax;
   for(i = 0; i < nz; i++)
@@ -466,7 +466,7 @@ int logdet_car_time_Q_try(SamplerState *s, TermState *term, GraphState *g, doubl
   double thetaTime, phi, den, logdetSpaceScaled, logdetSpaceUnscaled, logdetTime;
   int nSpace, nTime, i;
 
-  thetaTime = term->theta[1];
+  thetaTime = term->cov->theta[1];
   if(g->timeModel == TIME_MODEL_AR1){
     if(std::fabs(thetaTime) >= 1.0)
       return 0;
@@ -480,7 +480,7 @@ int logdet_car_time_Q_try(SamplerState *s, TermState *term, GraphState *g, doubl
 
   if(!logdet_car_Q_sparse_try(s, term, g, &logdetSpaceScaled))
     return 0;
-  logdetSpaceUnscaled = logdetSpaceScaled + nSpace * std::log(term->sigmaSq);
+  logdetSpaceUnscaled = logdetSpaceScaled + nSpace * std::log(term->cov->sigmaSq);
 
   if(nTime <= 1){
     logdetTime = 0.0;
@@ -501,7 +501,7 @@ int logdet_car_time_Q_try(SamplerState *s, TermState *term, GraphState *g, doubl
     }
   }
 
-  *out = -(nSpace * nTime) * std::log(term->sigmaSq) +
+  *out = -(nSpace * nTime) * std::log(term->cov->sigmaSq) +
     nTime * logdetSpaceUnscaled +
     nSpace * logdetTime;
   return 1;
@@ -521,12 +521,12 @@ int logdet_dagar_Q_try(TermState *term, GraphState *g, double *out)
   int i, m;
   double rho, rho2, denom;
 
-  rho = term->theta[0];
+  rho = term->cov->theta[0];
   if(rho <= 0.0 || rho >= 1.0)
     return 0;
 
   rho2 = rho * rho;
-  *out = -((double)term->nNode) * std::log(term->sigmaSq);
+  *out = -((double)term->nNode) * std::log(term->cov->sigmaSq);
 
   for(i = 0; i < g->nNode; i++){
     m = g->parentCount[i];
@@ -589,11 +589,11 @@ int logdet_dagar_time_Q_try(TermState *term, GraphState *g, double *out)
   int i, m;
   double rho, rho2, denom, logdetSpaceUnscaled, logdetTime;
 
-  rho = term->theta[0];
+  rho = term->cov->theta[0];
   if(rho <= 0.0 || rho >= 1.0)
     return 0;
 
-  if(!logdet_time_precision_try(g, term->theta[1], &logdetTime))
+  if(!logdet_time_precision_try(g, term->cov->theta[1], &logdetTime))
     return 0;
 
   rho2 = rho * rho;
@@ -606,7 +606,7 @@ int logdet_dagar_time_Q_try(TermState *term, GraphState *g, double *out)
     logdetSpaceUnscaled += std::log(denom) - std::log(1.0 - rho2);
   }
 
-  *out = -((double)g->nSpace * (double)g->nTime) * std::log(term->sigmaSq) +
+  *out = -((double)g->nSpace * (double)g->nTime) * std::log(term->cov->sigmaSq) +
     ((double)g->nTime) * logdetSpaceUnscaled +
     ((double)g->nSpace) * logdetTime;
   return 1;
@@ -644,8 +644,8 @@ double theta_log_jacobian(double x, double lower, double upper)
 
 static double ar1_logdet_precision(const GraphState *g, const TermState *term)
 {
-  const double phi = term->theta[0];
-  double out = -g->nNode * std::log(term->sigmaSq);
+  const double phi = term->cov->theta[0];
+  double out = -g->nNode * std::log(term->cov->sigmaSq);
   if(!g->timeDelta)
     return out - (g->nNode - g->nSeries) * std::log1p(-phi * phi);
 
@@ -670,7 +670,7 @@ double logdet_Qw_blocks(SamplerState *s)
     g = s->graphs + term->graphIndex;
 
     if(g->type == GRAPH_NNGP){
-      out -= term->nNode * std::log(term->sigmaSq);
+      out -= term->nNode * std::log(term->cov->sigmaSq);
       for(i = 0; i < term->nNode; i++)
         out += std::log(term->F[i]);
     } else if(g->type == GRAPH_GP){
@@ -705,13 +705,13 @@ int logdet_Qw_blocks_try(SamplerState *s, double *out)
     g = s->graphs + term->graphIndex;
 
     if(g->type == GRAPH_NNGP){
-      *out -= term->nNode * std::log(term->sigmaSq);
+      *out -= term->nNode * std::log(term->cov->sigmaSq);
       for(i = 0; i < term->nNode; i++)
         *out += std::log(term->F[i]);
     } else if(g->type == GRAPH_GP){
       *out += term->logDetQ;
     } else if(g->type == GRAPH_AR1){
-      if(std::fabs(term->theta[0]) >= 1.0) return 0;
+      if(std::fabs(term->cov->theta[0]) >= 1.0) return 0;
       *out += ar1_logdet_precision(g, term);
     } else if(g->type == GRAPH_CAR){
       if(!logdet_car_Q_sparse_try(s, term, g, &val))

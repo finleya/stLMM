@@ -759,7 +759,7 @@ void assemble_nngp_block_into_M(SamplerState *s, TermState *term, GraphState *gr
   int cachePos;
   double *Mx;
 
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
   Mx = (double*)s->M_lat->x;
 
   maxSupport = 1;
@@ -806,12 +806,12 @@ void assemble_dagar_block_into_M(SamplerState *s, TermState *term, GraphState *g
   int maxSupport, cachePos;
   double *Mx;
 
-  rho = term->theta[0];
+  rho = term->cov->theta[0];
   if(rho <= 0.0 || rho >= 1.0)
     Rf_error("assemble_dagar_block_into_M requires rho in (0,1)");
 
   rho2 = rho * rho;
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
   Mx = (double*)s->M_lat->x;
 
   maxSupport = 1;
@@ -880,12 +880,12 @@ void assemble_ar1_block_into_M(SamplerState *s, TermState *term, GraphState *gra
   double phi, den, cdiagEnd, cdiagMid, coff, sigmaSqInv, diagVal;
   double *Mx;
 
-  phi = term->theta[0];
+  phi = term->cov->theta[0];
   if(std::fabs(phi) >= 1.0)
     Rf_error("assemble_ar1_block_into_M requires |phi| < 1");
 
   Mx = (double*)s->M_lat->x;
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
 
   if(term->nNode == 1){
     Mx[term->ar1DiagCacheIdx[0]] += sigmaSqInv;
@@ -932,12 +932,12 @@ void assemble_car_block_into_M(SamplerState *s, TermState *term, GraphState *gra
   double rho, sigmaSqInv, diagVal;
   double *Mx;
 
-  rho = term->theta[0];
+  rho = term->cov->theta[0];
   if(rho <= 0.0 || rho >= 1.0)
     Rf_error("assemble_car_block_into_M requires rho in (0,1)");
 
   Mx = (double*)s->M_lat->x;
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
 
   for(node = 0; node < term->nNode; node++){
     if(graph->carModel == CAR_MODEL_LEROUX)
@@ -1025,8 +1025,8 @@ void assemble_car_time_block_into_M(SamplerState *s, TermState *term, GraphState
   double rho, thetaTime, sigmaSqInv, tval, spval;
   double *Mx;
 
-  rho = term->theta[0];
-  thetaTime = term->theta[1];
+  rho = term->cov->theta[0];
+  thetaTime = term->cov->theta[1];
   if(rho <= 0.0 || rho >= 1.0)
     Rf_error("assemble_car_time_block_into_M requires rho in (0,1)");
   if(graph->timeModel == TIME_MODEL_AR1){
@@ -1038,7 +1038,7 @@ void assemble_car_time_block_into_M(SamplerState *s, TermState *term, GraphState
   }
 
   Mx = (double*)s->M_lat->x;
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
 
   pos = 0;
   for(sidx = 0; sidx < graph->nSpace; sidx++){
@@ -1082,8 +1082,8 @@ void assemble_dagar_time_block_into_M(SamplerState *s, TermState *term, GraphSta
   double thetaTime;
   double *Mx;
 
-  rho = term->theta[0];
-  thetaTime = term->theta[1];
+  rho = term->cov->theta[0];
+  thetaTime = term->cov->theta[1];
   if(rho <= 0.0 || rho >= 1.0)
     Rf_error("assemble_dagar_time_block_into_M requires rho in (0,1)");
   if(graph->timeModel == TIME_MODEL_AR1){
@@ -1095,7 +1095,7 @@ void assemble_dagar_time_block_into_M(SamplerState *s, TermState *term, GraphSta
   }
 
   rho2 = rho * rho;
-  sigmaSqInv = 1.0 / term->sigmaSq;
+  sigmaSqInv = 1.0 / term->cov->sigmaSq;
   Mx = (double*)s->M_lat->x;
 
   nodes = (int*)R_alloc(1 + (graph->totalParent > 0 ? graph->totalParent : 1), sizeof(int));

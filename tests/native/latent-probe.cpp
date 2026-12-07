@@ -8,9 +8,10 @@ static int copy_covariance_parameters(SamplerState *s, double *out)
   int pos = 0, b, j, k;
   out[pos++] = s->tauSq;
   for(b = 0; b < s->nResidualGroup; b++) out[pos++] = s->residualVariance[b];
-  for(b = 0; b < s->nTerms; b++){
-    out[pos++] = s->terms[b].sigmaSq;
-    for(j = 0; j < s->terms[b].thetaDim; j++) out[pos++] = s->terms[b].theta[j];
+  for(b = 0; b < s->nCovSets; b++){
+    const ProcessCovariance *cov = s->covSets + b;
+    out[pos++] = cov->sigmaSq;
+    for(j = 0; j < cov->thetaDim; j++) out[pos++] = cov->theta[j];
   }
   for(b = 0; b < s->nRE; b++){
     out[pos++] = s->sigmaSqRE[b];
@@ -50,7 +51,7 @@ extern "C" SEXP stLMM_iid_mh_probe(SEXP backend)
   assemble_M_lat_numeric(&s);
   if(!M_cholmod_factorize(s.M_lat, s.M_lat_fac, &s.cm)) Rf_error("probe initial factor failed");
   init_cov_proposal_state(&s);
-  npar = 1+s.nResidualGroup+s.nTerms+s.nThetaTotal+s.nRE;
+  npar = 1+s.nResidualGroup+s.nCovSets+s.nThetaTotal+s.nRE;
   for(b = 0; b < s.nRE; b++) if(s.reCovDim[b]) npar += 1+3*s.reCovDim[b]*s.reCovDim[b];
   before = (double*)R_alloc(npar,sizeof(double));
   after = (double*)R_alloc(npar,sizeof(double));

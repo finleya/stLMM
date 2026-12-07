@@ -1688,6 +1688,7 @@ stLMM <- function(formula, data = parent.frame(),
             stop("error: graph_id '", gid, "' not found")
         
         terms[[i]]$graph_index <- as.integer(gi)
+        terms[[i]]$covariance_set <- list(index = i, name = terms[[i]]$name)
 
         ctrl <- resolve_process_controls(
             term = terms[[i]],
@@ -2370,22 +2371,14 @@ stLMM <- function(formula, data = parent.frame(),
             colnames(out$iid_covariance_samples) <- cov_names
         } else out$iid_covariance_samples <- NULL
 
-        if(!is.null(out$sigma_sq_samples) && is.matrix(out$sigma_sq_samples) && ncol(out$sigma_sq_samples) > 0L)
-            colnames(out$sigma_sq_samples) <- paste0(process_names_i, "_sigma_sq")
+        if(length(backend_i$process_terms)){
+            columns <- process_covariance_sample_names(backend_i$process_terms)
+            colnames(out$sigma_sq_samples) <- columns$sigma_sq
+            colnames(out$theta_samples) <- columns$theta
+        }
 
         if(!is.null(out$term_param_accept))
             names(out$term_param_accept) <- process_names_i
-
-        if(!is.null(out$theta_samples) && is.matrix(out$theta_samples) && ncol(out$theta_samples) > 0L){
-            theta_sample_names <- character(0)
-            for(i in seq_along(backend_i$process_terms)){
-                theta_names_i <- backend_i$process_terms[[i]]$theta_names %||% character(0)
-                if(length(theta_names_i))
-                    theta_sample_names <- c(theta_sample_names, paste0(process_names_i[i], "_", theta_names_i))
-            }
-            if(length(theta_sample_names) == ncol(out$theta_samples))
-                colnames(out$theta_samples) <- theta_sample_names
-        }
 
         if(is_augmented_likelihood || fixed_residual_variance || sampled_residual_variance)
             out$tau_sq_samples <- NULL

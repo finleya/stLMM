@@ -484,15 +484,15 @@ static double add_covariance_log_priors(SamplerState *s, double out)
     out -= 0.5 * z * z;
   }
 
-  for(i = 0; i < s->nTerms; i++){
-    TermState *term = s->terms + i;
-    if(term->sigmaSqTune > 0.0)
-      out += log_prior_kernel_original(term->sigmaSq, term->sigmaSqPrior)
-           + std::log(term->sigmaSq);
-    for(j = 0; j < term->thetaDim; j++)
-      if(term->thetaTune[j] > 0.0)
-        out += log_prior_kernel_original(term->theta[j], term->thetaPrior[j])
-             + theta_log_jacobian(term->theta[j], term->thetaLower[j], term->thetaUpper[j]);
+  for(i = 0; i < s->nCovSets; i++){
+    const ProcessCovariance *cov = s->covSets + i;
+    if(cov->sigmaSqTune > 0.0)
+      out += log_prior_kernel_original(cov->sigmaSq, cov->sigmaSqPrior)
+           + std::log(cov->sigmaSq);
+    for(j = 0; j < cov->thetaDim; j++)
+      if(cov->thetaTune[j] > 0.0)
+        out += log_prior_kernel_original(cov->theta[j], cov->thetaPrior[j])
+             + theta_log_jacobian(cov->theta[j], cov->thetaLower[j], cov->thetaUpper[j]);
   }
 
   if(s->iidMetropolis)
@@ -545,8 +545,6 @@ typedef struct {
   double *residualVariance;
   cholmod_sparse *M_lat;
   cholmod_factor *M_lat_fac;
-  double *sigmaSq;
-  double **theta;
   double **B;
   double **F;
   double **Q;
@@ -571,6 +569,15 @@ static void swap_power_loadings(SamplerState *s, CovProposalState *p)
   }
 }
 
+// Bind a candidate for target evaluation, restore it on return, or commit it.
+static void swap_process_covariance_values(SamplerState *s, CovProposalState *p)
+{
+  for(int i = 0; i < s->nCovSets; i++){
+    std::swap(s->covSets[i].sigmaSq, p->sigmaSq[i]);
+    std::swap(s->covSets[i].theta, p->theta[i]);
+  }
+}
+
 CovBindingSave bind_cov_proposal_state(SamplerState *s, CovProposalState *p)
 {
   int t;
@@ -589,8 +596,6 @@ CovBindingSave bind_cov_proposal_state(SamplerState *s, CovProposalState *p)
   save.reCovLogDet = s->reCovLogDet;
   save.M_lat = s->M_lat;
   save.M_lat_fac = s->M_lat_fac;
-  save.sigmaSq = (double*)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double));
-  save.theta = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
   save.B = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
   save.F = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
   save.Q = (double**)R_alloc(s->nTerms > 0 ? s->nTerms : 1, sizeof(double*));
@@ -616,18 +621,15 @@ CovBindingSave bind_cov_proposal_state(SamplerState *s, CovProposalState *p)
   s->M_lat_fac = p->M_lat_fac;
   refresh_observation_precision(s);
 
+  swap_process_covariance_values(s, p);
   for(t = 0; t < s->nTerms; t++){
     TermState *term = s->terms + t;
 
-    save.sigmaSq[t] = term->sigmaSq;
-    save.theta[t] = term->theta;
     save.B[t] = term->B;
     save.F[t] = term->F;
     save.Q[t] = term->Q;
     save.logDetQ[t] = term->logDetQ;
 
-    term->sigmaSq = p->sigmaSq[t];
-    term->theta = p->theta[t];
     if(p->B[t] != NULL) term->B = p->B[t];
     if(p->F[t] != NULL) term->F = p->F[t];
     if(p->Q[t] != NULL) term->Q = p->Q[t];
@@ -656,10 +658,9 @@ void restore_cov_binding(SamplerState *s, CovBindingSave *save)
   s->M_lat_fac = save->M_lat_fac;
   refresh_observation_precision(s);
 
+  swap_process_covariance_values(s, &s->covProp);
   for(t = 0; t < s->nTerms; t++){
     TermState *term = s->terms + t;
-    term->sigmaSq = save->sigmaSq[t];
-    term->theta = save->theta[t];
     term->B = save->B[t];
     term->F = save->F[t];
     term->Q = save->Q[t];
@@ -718,16 +719,9 @@ void accept_cov_proposal_state(SamplerState *s, CovProposalState *p)
   s->M_lat_fac = p->M_lat_fac;
   p->M_lat_fac = tmpFactor;
 
+  swap_process_covariance_values(s, p);
   for(t = 0; t < s->nTerms; t++){
     TermState *term = s->terms + t;
-
-    tmpDouble = term->sigmaSq;
-    term->sigmaSq = p->sigmaSq[t];
-    p->sigmaSq[t] = tmpDouble;
-
-    tmpPtr = term->theta;
-    term->theta = p->theta[t];
-    p->theta[t] = tmpPtr;
 
     tmpPtr = term->B;
     term->B = p->B[t];
@@ -768,23 +762,23 @@ void pack_cov_eta(SamplerState *s, double *eta)
     if(p->paramType[k] == 0){
       eta[k] = std::log(s->tauSq);
     } else if(p->paramType[k] == COV_POWER){
-      eta[k] = s->powerDelta[p->paramTerm[k]];
+      eta[k] = s->powerDelta[p->paramOwner[k]];
     } else if(p->paramType[k] == 3){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       eta[k] = std::log(s->residualVariance[t]);
     } else if(p->paramType[k] == 1){
-      t = p->paramTerm[k];
-      eta[k] = std::log(s->terms[t].sigmaSq);
+      t = p->paramOwner[k];
+      eta[k] = std::log(s->covSets[t].sigmaSq);
     } else if(p->paramType[k] == 2){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       j = p->paramTheta[k];
-      eta[k] = theta_forward(s->terms[t].theta[j],
-                             s->terms[t].thetaLower[j],
-                             s->terms[t].thetaUpper[j]);
+      eta[k] = theta_forward(s->covSets[t].theta[j],
+                             s->covSets[t].thetaLower[j],
+                             s->covSets[t].thetaUpper[j]);
     } else if(p->paramType[k] == 4){
-      eta[k] = std::log(s->sigmaSqRE[p->paramTerm[k]]);
+      eta[k] = std::log(s->sigmaSqRE[p->paramOwner[k]]);
     } else if(p->paramType[k] == 5){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       j = p->paramTheta[k];
       eta[k] = s->reCovChol[t][j];
       if(j % (s->reCovDim[t] + 1) == 0)
@@ -824,37 +818,37 @@ void unpack_cov_eta_to_proposal(SamplerState *s, const double *eta)
   p->tauSq = s->tauSq;
   for(i = 0; i < s->nResidualGroup; i++)
     p->residualVariance[i] = s->residualVariance[i];
-  for(i = 0; i < s->nTerms; i++){
-    TermState *term = s->terms + i;
-    p->sigmaSq[i] = term->sigmaSq;
-    for(j = 0; j < term->thetaDim; j++)
-      p->theta[i][j] = term->theta[j];
+  for(i = 0; i < s->nCovSets; i++){
+    const ProcessCovariance *cov = s->covSets + i;
+    p->sigmaSq[i] = cov->sigmaSq;
+    for(j = 0; j < cov->thetaDim; j++)
+      p->theta[i][j] = cov->theta[j];
   }
 
   for(k = 0; k < p->dim; k++){
     if(p->paramType[k] == 0){
       p->tauSq = std::exp(eta[k]);
     } else if(p->paramType[k] == COV_POWER){
-      p->powerDelta[p->paramTerm[k]] = eta[k];
+      p->powerDelta[p->paramOwner[k]] = eta[k];
     } else if(p->paramType[k] == 3){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       p->residualVariance[t] = std::exp(eta[k]);
     } else if(p->paramType[k] == 1){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       p->sigmaSq[t] = std::exp(eta[k]);
     } else if(p->paramType[k] == 2){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       j = p->paramTheta[k];
       p->theta[t][j] = theta_inverse(eta[k],
-                                     s->terms[t].thetaLower[j],
-                                     s->terms[t].thetaUpper[j]);
-      if(!(s->terms[t].thetaLower[j] < p->theta[t][j] &&
-           p->theta[t][j] < s->terms[t].thetaUpper[j]))
-        p->theta[t][j] = s->terms[t].theta[j];
+                                     s->covSets[t].thetaLower[j],
+                                     s->covSets[t].thetaUpper[j]);
+      if(!(s->covSets[t].thetaLower[j] < p->theta[t][j] &&
+           p->theta[t][j] < s->covSets[t].thetaUpper[j]))
+        p->theta[t][j] = s->covSets[t].theta[j];
     } else if(p->paramType[k] == 4){
-      p->sigmaSqRE[p->paramTerm[k]] = std::exp(eta[k]);
+      p->sigmaSqRE[p->paramOwner[k]] = std::exp(eta[k]);
     } else if(p->paramType[k] == 5){
-      t = p->paramTerm[k];
+      t = p->paramOwner[k];
       j = p->paramTheta[k];
       if(j % (s->reCovDim[t] + 1) == 0){
         if(eta[k] != std::log(s->reCovChol[t][j])){
@@ -1156,11 +1150,11 @@ int cov_params_block_mh_collapsed_step(SamplerState *s, CovProposalBlock *block,
   for(i = 0; i < s->nTerms; i++){
     TermState *term = s->terms + i;
     GraphState *g = s->graphs + term->graphIndex;
-    TermState tmpTerm;
-
-    tmpTerm = *term;
-    tmpTerm.sigmaSq = p->sigmaSq[i];
-    tmpTerm.theta = p->theta[i];
+    ProcessCovariance candidate = *term->cov;
+    candidate.sigmaSq = p->sigmaSq[candidate.index];
+    candidate.theta = p->theta[candidate.index];
+    TermState tmpTerm = *term;
+    tmpTerm.cov = &candidate;
     tmpTerm.B = p->B[i];
     tmpTerm.F = p->F[i];
     tmpTerm.Q = p->Q[i];
@@ -1758,9 +1752,9 @@ static void cov_param_label(SamplerState *s, CovProposalState *p, int idx, char 
   if(p->paramType[idx] == 0){
     std::snprintf(label, labelSize, "log(tau_sq)");
   } else if(p->paramType[idx] == COV_POWER){
-    std::snprintf(label, labelSize, "%s", s->powers[p->paramTerm[idx]].name);
+    std::snprintf(label, labelSize, "%s", s->powers[p->paramOwner[idx]].name);
   } else if(p->paramType[idx] == 3){
-    t = p->paramTerm[idx];
+    t = p->paramOwner[idx];
     if(s->residualModel == 3 && t == 0)
       std::snprintf(label, labelSize, "log(kappa)");
     else if(s->residualModel == 3 && t == 1)
@@ -1768,16 +1762,16 @@ static void cov_param_label(SamplerState *s, CovProposalState *p, int idx, char 
     else
       std::snprintf(label, labelSize, "log(residual_variance_%d)", t + 1);
   } else if(p->paramType[idx] == 1){
-    t = p->paramTerm[idx];
-    std::snprintf(label, labelSize, "log(%s_sigma_sq)", s->terms[t].name);
+    t = p->paramOwner[idx];
+    std::snprintf(label, labelSize, "log(%s_sigma_sq)", s->covSets[t].name);
   } else if(p->paramType[idx] == 2){
-    t = p->paramTerm[idx];
+    t = p->paramOwner[idx];
     j = p->paramTheta[idx];
-    std::snprintf(label, labelSize, "%s_theta_%d", s->terms[t].name, j + 1);
+    std::snprintf(label, labelSize, "%s_theta_%d", s->covSets[t].name, j + 1);
   } else if(p->paramType[idx] == 4){
-    std::snprintf(label, labelSize, "log(%s_sigma_sq)", s->reNames[p->paramTerm[idx]]);
+    std::snprintf(label, labelSize, "log(%s_sigma_sq)", s->reNames[p->paramOwner[idx]]);
   } else if(p->paramType[idx] == 5){
-    t = p->paramTerm[idx];
+    t = p->paramOwner[idx];
     j = p->paramTheta[idx];
     if(j % (s->reCovDim[t] + 1) == 0)
       std::snprintf(label, labelSize, "log(%s_chol[%d,%d])", s->reNames[t],
@@ -2117,7 +2111,7 @@ extern "C" {
     double *betaSamples, *alphaSamples, *tauSamples, *residualVarianceSamples, *sigmaSqRESamples, *thetaSamples, *processSigmaSamples;
     double *betaCurrent, *alphaCurrent, *resid, *wSamples, *wCurrent;
     int *recoverIter;
-    int i, j, iter, iter1, b, thetaOffset, describeTerms, nReport, reportLen, tauAcceptReport, doVerbose;
+    int i, j, iter, iter1, b, describeTerms, nReport, reportLen, tauAcceptReport, doVerbose;
     int recoverIdx, covColumn, covDim, covCol, covRow, nAlphaSamples;
     size_t z;
     const void *vmax_iter;
@@ -2172,7 +2166,7 @@ extern "C" {
     alphaSamples = (double*)R_alloc((size_t)nAlphaSamples * s.q, sizeof(double));
     sigmaSqRESamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) * (s.nRE > 0 ? s.nRE : 1), sizeof(double));
     thetaSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) * (s.nThetaTotal > 0 ? s.nThetaTotal : 1), sizeof(double));
-    processSigmaSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) * (s.nTerms > 0 ? s.nTerms : 1), sizeof(double));
+    processSigmaSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) * (s.nCovSets > 0 ? s.nCovSets : 1), sizeof(double));
     tauSamples = (double*)R_alloc(s.nSamples > 0 ? s.nSamples : 1, sizeof(double));
     powerSamples = s.nPower ? (double*)R_alloc((size_t)s.nSamples * s.nPower, sizeof(double)) : NULL;
     residualVarianceSamples = (double*)R_alloc((s.nSamples > 0 ? s.nSamples : 1) *
@@ -2190,7 +2184,7 @@ extern "C" {
     for(i = 0; i < nAlphaSamples * s.q; i++) alphaSamples[i] = 0.0;
     for(i = 0; i < (s.nSamples > 0 ? s.nSamples : 1) * (s.nRE > 0 ? s.nRE : 1); i++) sigmaSqRESamples[i] = 0.0;
     for(i = 0; i < (s.nSamples > 0 ? s.nSamples : 1) * (s.nThetaTotal > 0 ? s.nThetaTotal : 1); i++) thetaSamples[i] = 0.0;
-    for(i = 0; i < (s.nSamples > 0 ? s.nSamples : 1) * (s.nTerms > 0 ? s.nTerms : 1); i++) processSigmaSamples[i] = 0.0;
+    for(i = 0; i < (s.nSamples > 0 ? s.nSamples : 1) * (s.nCovSets > 0 ? s.nCovSets : 1); i++) processSigmaSamples[i] = 0.0;
     for(i = 0; i < (s.nSamples > 0 ? s.nSamples : 1); i++) tauSamples[i] = s.tauSq;
     for(i = 0; i < (s.nSamples > 0 ? s.nSamples : 1) * (s.nResidualGroup > 0 ? s.nResidualGroup : 1); i++)
       residualVarianceSamples[i] = NA_REAL;
@@ -2268,13 +2262,11 @@ extern "C" {
             iidCovSamples[iter + s.nSamples * covColumn++] =
               s.reCovariance[b][covRow + covDim * covCol];
       }
-      for(i = 0; i < s.nTerms; i++)
-	processSigmaSamples[iter + s.nSamples * i] = s.terms[i].sigmaSq;
-      thetaOffset = 0;
-      for(i = 0; i < s.nTerms; i++){
-	for(j = 0; j < s.terms[i].thetaDim; j++)
-	  thetaSamples[iter + s.nSamples * (thetaOffset + j)] = s.terms[i].theta[j];
-	thetaOffset += s.terms[i].thetaDim;
+      for(i = 0; i < s.nCovSets; i++){
+        const ProcessCovariance *cov = s.covSets + i;
+        processSigmaSamples[iter + s.nSamples * i] = cov->sigmaSq;
+        for(j = 0; j < cov->thetaDim; j++)
+          thetaSamples[iter + s.nSamples * (cov->thetaOffset + j)] = cov->theta[j];
       }
       tauSamples[iter] = s.tauSq;
       for(int k = 0; k < s.nPower; k++)
@@ -2326,7 +2318,7 @@ extern "C" {
     PROTECT(alpha_samples_r = Rf_allocMatrix(REALSXP, nAlphaSamples, s.q));
     PROTECT(sigma_re_samples_r = Rf_allocMatrix(REALSXP, s.nSamples, s.nRE > 0 ? s.nRE : 0));
     PROTECT(theta_samples_r = Rf_allocMatrix(REALSXP, s.nSamples, s.nThetaTotal > 0 ? s.nThetaTotal : 0));
-    PROTECT(process_sigma_samples_r = Rf_allocMatrix(REALSXP, s.nSamples, s.nTerms > 0 ? s.nTerms : 0));
+    PROTECT(process_sigma_samples_r = Rf_allocMatrix(REALSXP, s.nSamples, s.nCovSets > 0 ? s.nCovSets : 0));
     PROTECT(tau_samples_r = Rf_allocVector(REALSXP, s.nSamples));
     PROTECT(residual_variance_samples_r = Rf_allocMatrix(REALSXP, s.nSamples, s.nResidualGroup > 0 ? s.nResidualGroup : 0));
     PROTECT(term_labels_r = char_vector_from_term_labels(&s));
@@ -2349,7 +2341,7 @@ extern "C" {
     for(i = 0; i < nAlphaSamples * s.q; i++) REAL(alpha_samples_r)[i] = alphaSamples[i];
     for(i = 0; i < s.nSamples * s.nRE; i++) REAL(sigma_re_samples_r)[i] = sigmaSqRESamples[i];
     for(i = 0; i < s.nSamples * s.nThetaTotal; i++) REAL(theta_samples_r)[i] = thetaSamples[i];
-    for(i = 0; i < s.nSamples * s.nTerms; i++) REAL(process_sigma_samples_r)[i] = processSigmaSamples[i];
+    for(i = 0; i < s.nSamples * s.nCovSets; i++) REAL(process_sigma_samples_r)[i] = processSigmaSamples[i];
     for(i = 0; i < s.nSamples; i++) REAL(tau_samples_r)[i] = tauSamples[i];
     for(i = 0; i < s.nSamples * s.nResidualGroup; i++)
       REAL(residual_variance_samples_r)[i] = residualVarianceSamples[i];
@@ -2953,7 +2945,7 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
 
         active = 0;
         for(j = 0; j < s->covProp.dim; j++)
-          if(s->covProp.paramType[j] >= 4 && s->covProp.paramTerm[j] == i)
+          if(s->covProp.paramType[j] >= 4 && s->covProp.paramOwner[j] == i)
             active = 1;
         setListElementByName(sampler_r, "status",
                             Rf_mkString(active ? (s->collapseIid ? "collapsed Metropolis" :
@@ -2980,7 +2972,7 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
 
     setListElementByName(term_r, "q_lat", Rf_ScalarInteger(s->terms[t].qLat));
     setListElementByName(term_r, "w_offset", Rf_ScalarInteger(s->terms[t].wOffset + 1));
-    setListElementByName(sigma_r, "current", Rf_ScalarReal(s->terms[t].sigmaSq));
+    setListElementByName(sigma_r, "current", Rf_ScalarReal(s->terms[t].cov->sigmaSq));
     setListElementByName(diag_r, "prior_precision_nnz", Rf_ScalarInteger(term_prior_block_nnz(s->terms + t, g)));
 
     if((g->type == GRAPH_NNGP || g->type == GRAPH_DAGAR || g->type == GRAPH_DAGAR_TIME) && g->nNode > 0){
@@ -3018,9 +3010,9 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
 
     if(theta_list_r != R_NilValue && TYPEOF(theta_list_r) == VECSXP){
       SEXP theta_names_r = Rf_getAttrib(theta_list_r, R_NamesSymbol);
-      if(LENGTH(theta_list_r) != s->terms[t].thetaDim)
+      if(LENGTH(theta_list_r) != s->terms[t].cov->thetaDim)
         Rf_error("term_description theta list length does not match thetaDim for term %d", t + 1);
-      for(i = 0; i < s->terms[t].thetaDim; i++){
+      for(i = 0; i < s->terms[t].cov->thetaDim; i++){
         SEXP theta_i = VECTOR_ELT(theta_list_r, i);
         if(theta_names_r != R_NilValue && TYPEOF(theta_names_r) == STRSXP && LENGTH(theta_names_r) == LENGTH(theta_list_r)){
           SEXP theta_name_field = getListElement(theta_i, "name");
@@ -3031,7 +3023,7 @@ SEXP build_term_description_object(SamplerState *s, SEXP backend_r, int nSamples
               Rf_error("term_description theta metadata mismatch for term %d, theta %d", t + 1, i + 1);
           }
         }
-        setListElementByName(theta_i, "current", Rf_ScalarReal(s->terms[t].theta[i]));
+        setListElementByName(theta_i, "current", Rf_ScalarReal(s->terms[t].cov->theta[i]));
       }
     }
   }
