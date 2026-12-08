@@ -17,6 +17,10 @@ Formula-term constructors recognized by \code{\link{stLMM}}.
 The symbols documented here are package-native model terms used inside an
 \code{stLMM()} formula. They are not exported as ordinary R functions to call
 outside a model formula.
+
+In formulas such as \code{ar1(time, by = group)}, replace \code{time}
+and \code{group} with column names from your data. For example, repeated
+measurements on individual trees might use \code{ar1(year, by = tree_id)}.
 }
 
 \section{IID grouped random effects}{
@@ -52,7 +56,7 @@ Each unstructured coefficient-formula term requires an explicit prior such as
 Separate iid terms are independent in the prior and have separate variance or
 covariance parameters. Multiple grouping factors can be crossed. For nested
 groups, create a globally unique child identifier, for example
-\code{interaction(region, plot, drop = TRUE)}, and use separate parent and
+\code{interaction(parent, child, drop = TRUE)}, and use separate parent and
 child iid terms. Child effects share one covariance across parents.
 
 \code{iid(group, ~ 1 + x, cov_model = "independent")} specifies independent
@@ -80,20 +84,22 @@ Output names identify each coefficient, for example
 \code{iid_1[coefficient="x"]_sigma_sq}, while controls and combined-summary
 selection use the original formula term name \code{iid_1}.
 
-Use \code{iid(plot, by = stand)} to assign a distinct intercept to each
-observed stand--plot pair. With the default \code{cov_params = "shared"}, all
-plots inform one variance. For \code{iid(plot, ~ 1 + x, by = stand)}, each
-pair has its own intercept and slope, drawn from one common covariance matrix.
-Use \code{cov_params = "separate"} to estimate a variance or covariance
-matrix for each stand. The scalar slope form \code{x:iid(plot, by = stand)}
-also supports both modes. Add \code{iid(stand)} for stand-level intercepts.
+Use \code{iid(child, by = parent)} for a distinct intercept for each observed
+parent--child pair. Child labels may repeat across parents. By default the
+child intercepts share one variance across parents. With
+\code{iid(child, ~ 1 + x, by = parent)}, each pair has its own intercept
+and slope drawn from a common covariance matrix. Use \code{cov_params = "separate"}
+for a distinct variance or covariance matrix per parent. Both modes also
+apply to varying slopes such as \code{x:iid(child, by = parent)}.
+Add \code{iid(parent)} to include parent-level intercepts.
 
 \code{cov_model = "independent"} gives each coefficient its own variance.
-\code{cov_params} determines whether that variance is shared across stands.
-Controls use the formula term name (e.g. \code{iid_1}). In separate mode a
-parent can override the term prior, e.g. \code{priors$iid_1$by$north$sigma_sq}.
-Parameter columns such as \code{iid_1[stand="north"]_sigma_sq} identify the
-parent in separate mode. Represented pairs include rows with missing responses.
+\code{cov_params} determines whether that variance is shared across parents.
+Controls use the formula term name (e.g. \code{iid_1}). In separate mode,
+\code{priors$iid_1$by$A$sigma_sq} overrides the variance prior for parent
+\code{"A"}. Its draws are named \code{iid_1[parent="A"]_sigma_sq} when
+the grouping column is named \code{parent}. Represented pairs include rows
+with missing responses.
 
 IID coefficients enter the predictor through \code{Z alpha}.
 The \code{collapse_iid} argument to \code{\link{stLMM}} selects separate or
@@ -113,15 +119,15 @@ A globally fixed covariance applies to new parents as well.
 }
 
 \section{Covariate-scaled IID terms}{
-In a Gaussian model, \code{iid(plot, ~ 1 + z, scale_by = power_scale(x, reference = 10))}
+In a Gaussian model, \code{iid(group, ~ 1 + z, scale_by = power_scale(x, reference = 10))}
 gives the contribution \eqn{(x_i/10)^\delta (b_{0j} + z_i b_{1j})} for a row
-in plot \eqn{j}. At \code{x = 10}, the intercept and slope have the covariance
+in group \eqn{j}. At \code{x = 10}, the intercept and slope have the covariance
 specified by the IID term. The same multiplier applies to every coefficient in
 that formula. Scalar intercepts, external slopes, independent coefficients,
 and \code{by} terms support this argument. For example,
-\code{iid(plot, by = stand, scale_by = power_scale(x, 10))}
-has one baseline plot variance and one exponent across stands. Adding
-\code{cov_params = "separate"} gives each stand its own baseline variance.
+\code{iid(child, by = parent, scale_by = power_scale(x, 10))}
+uses one baseline child variance and one exponent across parents. Adding
+\code{cov_params = "separate"} gives each parent its own baseline variance.
 When estimating all baseline variances, variation in \code{x} within at least
 one informative block is needed to identify a private exponent.
 
@@ -131,7 +137,7 @@ A private draw appears in \code{fit$samples$scale[, "iid_1_scale_delta"]}.
 Use the same \code{share} name, column and reference to tie powers across
 IID terms, structured processes or the Gaussian residual. Include the
 scale covariate for fitted rows and in \code{newdata}. Prediction for a new
-plot samples one coefficient vector per draw and applies the multiplier at
+group samples one coefficient vector per draw and applies the multiplier at
 each prediction row.
 
 With \code{exp_scale(x, reference = x0)}, the IID row multiplier is
@@ -144,47 +150,47 @@ Both separate and collapsed IID sampling support the two scale functions.
 whole-number times in the units of one step, such as calendar years, days,
 or visit numbers. Repeated rows at the same time share a latent state.
 Missing intermediate times contribute their elapsed lag to the correlation.
-Use \code{ar1(year, by = tree)} for independent trajectories conditional on
-one shared stationary variance and lag-one correlation. Each tree has its
-own integer time grid. Repeated observations of a tree in the same year share
-one latent state. The default is \code{cov_params = "shared"}.
-Use \code{ar1(year, by = tree, cov_params = "separate")} to estimate a
-stationary variance and lag-one correlation for each tree. Set term-wide
-priors under \code{priors$ar1_1}. For example,
+Use \code{ar1(time, by = group)} for one trajectory per group. By default
+the trajectories are independent conditional on a shared stationary variance
+and lag-one correlation. Each group has its own integer time grid. Repeated
+observations in the same group at the same time share one latent state.
+Use \code{cov_params = "separate"} to estimate a stationary variance and
+lag-one correlation for each group. Set term-wide priors under
+\code{priors$ar1_1}. For example,
 \code{list(sigma_sq = ig(3, 1), phi = uniform(-.9, .9),
-by = list(oak = list(phi = uniform(.1, .8))))} gives tree \code{oak}
+by = list(A = list(phi = uniform(.1, .8))))} gives group \code{"A"}
 its own correlation prior. Each free parameter requires a prior applicable
 to its group. Term-wide \code{fixed()} values apply to every group.
-Separate draws use names such as \code{ar1_1[tree="oak"]_phi}.
+Separate draws use names such as \code{ar1_1[group="A"]_phi}.
 With \code{metropolis = "by_term"}, all free covariance parameters of this
-term are proposed together.
-A formula may include both \code{ar1(year)} and \code{ar1(year, by = tree)}
-to model a common year effect and tree-specific temporal deviations.
+term are proposed together. Include both \code{ar1(time)} and
+\code{ar1(time, by = group)} to model a common time effect and
+group-specific temporal deviations.
 
 \code{gp(coord1, coord2, ..., cov_model = "exp")} adds a dense Gaussian
 process over unique coordinate rows. Spatial covariance models include
 \code{cov_model = "exp"} with parameter \code{phi} and
 \code{cov_model = "matern"} with parameters \code{phi} and \code{nu}.
 
-Use \code{gp(x, y, by = stand)} for independent Gaussian fields conditional
+Use \code{gp(x, y, by = group)} for independent Gaussian fields conditional
 on one shared process variance and one shared set of correlation parameters
-(\code{cov_params = "shared"}). Each stand has its own coordinate support.
-Coincident coordinates share a latent value within a stand. Coordinates in
-different stands index distinct latent values. For example,
-\code{gp(x, y, time, by = stand, cov_model = "sep_exp")} uses spatial
-distance in \code{x, y} and elapsed time in the final column, with separate
-spatial and temporal decay parameters shared across stands. With the default
-\code{cov_model = "exp"}, all supplied coordinates enter one Euclidean distance.
+(\code{cov_params = "shared"}). Coincident coordinates share a latent value
+within a group. The same coordinates in different groups index distinct
+latent values. For example,
+\code{gp(x, y, time, by = group, cov_model = "sep_exp")} uses spatial
+distance in \code{x, y} and elapsed time in the final column. The spatial
+and temporal decay parameters are shared across groups by default.
+With \code{cov_model = "exp"}, all supplied coordinates enter one Euclidean distance.
 
-With \code{cov_params = "separate"}, each stand has its own process variance
+With \code{cov_params = "separate"}, each group has its own process variance
 and full set of kernel parameters. For a separable space-time GP these are
 \code{sigma_sq}, \code{phi} and \code{lambda}. Supply priors under the formula
 term name. For example, \code{priors = list(gp_1 = list(sigma_sq = ig(3, 1),
 phi = uniform(0.1, 2), lambda = uniform(0.1, 1),
-by = list(north = list(lambda = uniform(0.2, 0.5)))))} gives the north
-stand a distinct temporal decay prior. Other stands use the term-wide
-priors independently. A value specified with \code{fixed()} applies to
-every stand. Draws are named, for example, \code{gp_1[stand="north"]_lambda}.
+by = list(A = list(lambda = uniform(0.2, 0.5)))))} overrides the temporal
+decay prior for group \code{"A"}. Other groups use the term-wide priors
+independently. Term-wide \code{fixed()} values apply to every group.
+Separate draws use names such as \code{gp_1[group="A"]_lambda}.
 With \code{metropolis = "by_term"}, the term's free covariance parameters
 are proposed together.
 
@@ -202,24 +208,24 @@ ordering is two-dimensional.
 Space-time covariance models include \code{cov_model = "sep_exp"},
 \code{"multi_res_sep_exp"}, and \code{"gneiting"}.
 
-\code{nngp(x, y, by = stand)} fits an independent nearest-neighbor field
-in each stand conditional on one shared variance and one shared set of kernel
-parameters (\code{cov_params = "shared"}). This includes space-time terms such
-as \code{nngp(x, y, time, by = stand, cov_model = "sep_exp")}. Each distinct
-stand and coordinate combination indexes one latent value. Ordering and
-neighbor selection take place within each stand. Each node uses up to
-\code{m} earlier sites in its stand. The first site has no parents, including
-in a stand with a single site. For a numeric ordering, number the distinct
-stand and coordinate combinations in order of first appearance and supply
-their permutation. Each stand retains its relative order in that permutation.
-Recovered \code{w_samples} use the original order of first appearance.
+\code{nngp(x, y, by = group)} fits one nearest-neighbor field per group.
+By default the fields are independent conditional on a shared variance and
+shared kernel parameters (\code{cov_params = "shared"}). This also applies
+to space-time terms such as \code{nngp(x, y, time, by = group, cov_model = "sep_exp")}.
+Each combination of group and coordinates indexes one latent value.
+Ordering and neighbor selection take place within each group. Each site uses
+up to \code{m} earlier sites in its group. The first site in each group has
+no predecessors. For a numeric ordering, number the
+distinct combinations of group and coordinates in order of first appearance
+and supply their permutation. Each group retains its relative order in that
+permutation. Recovered \code{w_samples} use the original order of first appearance.
 
-Use \code{nngp(x, y, by = stand, cov_params = "separate")} to estimate a
-variance and full set of kernel parameters for each stand. As for grouped
-\code{gp()}, priors under the term name apply independently to each stand,
-and \code{by = list(north = list(...))} inside that prior list overrides
-individual priors for the named stand. For example, the spatial decay draws
-for the north stand are named \code{nngp_1[stand="north"]_phi}.
+Use \code{nngp(x, y, by = group, cov_params = "separate")} to estimate a
+variance and full set of kernel parameters for each group. As for grouped
+\code{gp()}, priors under the term name apply independently to each group.
+A named entry such as \code{by = list(A = list(...))} overrides individual
+priors for group \code{"A"}. Its spatial decay draws are named
+\code{nngp_1[group="A"]_phi} when the grouping column is named \code{group}.
 With \code{metropolis = "by_term"}, all free covariance parameters of this
 NNGP term belong to one proposal block.
 

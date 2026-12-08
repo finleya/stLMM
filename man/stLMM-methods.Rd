@@ -152,8 +152,8 @@ coefficients are evaluated at the term's reference covariate value. Use
 \code{predict()} for the contribution at a specified covariate value.
 
 Combined summaries construct each coefficient separately within every retained
-iteration and chain. For example, selecting a stand intercept and a parent-specific
-plot intercept gives \eqn{\beta_0 + u_{stand} + v_{stand,plot}}. A slope summary
+iteration and chain. For child \eqn{j} in parent \eqn{h}, selecting both
+intercepts gives \eqn{\beta_0 + u_h + v_{hj}}. A slope summary
 gives the matching fixed slope plus selected random slopes, without multiplication
 by covariate values. If no matching fixed coefficient exists, its contribution is
 zero. The scale is the linear-predictor coefficient scale for every family;

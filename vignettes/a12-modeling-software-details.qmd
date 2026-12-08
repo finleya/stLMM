@@ -27,4 +27,4 @@ The document is intended for readers who want implementation-level detail beyond
 
 ## Time indexing
 
-`ar1(year)` uses elapsed integer lags and draws joint conditional paths at new years. The areal space-time terms `car_time()` and `dagar_time()` use ordered-support steps with `time_model = "ar1"` and numeric gaps with `time_model = "exp"`.
+`ar1(time)` uses elapsed integer lags and draws joint conditional paths at new times. The areal space-time terms `car_time()` and `dagar_time()` use ordered-support steps with `time_model = "ar1"` and numeric gaps with `time_model = "exp"`.

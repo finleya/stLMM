@@ -87,7 +87,7 @@ that doubling the covariate multiplies the residual SD by a factor between
 exponent. The baseline scale prior applies at the supplied reference.
 An IID or structured process term uses \code{scale_delta} in its own control block, for
 example \code{priors$gp_1$scale_delta}. A named exponent shared by components
-uses one prior under \code{priors$scale}, for example
+uses one prior under \code{priors$scale}. For example, \code{share = "river"} uses
 \code{priors$scale$river$delta}. Use the same path in \code{starting} or \code{tuning}.
 
 For \code{\link{exp_scale}}, the signed slope is the change in log SD or
@@ -145,7 +145,7 @@ For \code{iid(child, by = parent)}, the term prior applies to one shared
 variance by default. With \code{cov_params = "separate"}, the term prior
 applies independently to each parent. Override a parent's prior under its
 observed label, for example
-\code{list(iid_1 = list(sigma_sq = ig(3, 1), by = list(north = list(sigma_sq = ig(4, 2)))))}.
+\code{list(iid_1 = list(sigma_sq = ig(3, 1), by = list(A = list(sigma_sq = ig(4, 2)))))}.
 For correlated coefficients use \code{covariance = iw(df, scale)} at either
 level. For independent coefficients a parent may override selected named
 variances. If only parent-specific priors are supplied, they must cover every
@@ -154,8 +154,8 @@ applicable term-wide priors.
 
 Grouped \code{ar1()}, \code{gp()} and \code{nngp()} terms use the same
 term-wide and named group prior convention. For example, with separate
-NNGP parameters, \code{priors$nngp_1$by$north$phi} overrides the decay
-prior for the observed group named \code{"north"}. Prediction for an unseen
+NNGP parameters, \code{priors$nngp_1$by$A$phi} overrides the decay
+prior for the observed group named \code{"A"}. Prediction for an unseen
 group uses the term-wide priors for its free parameters and retains globally
 fixed values.
 

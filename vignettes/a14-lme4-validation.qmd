@@ -77,7 +77,7 @@ child-effect covariance by default. With `cov_params = "separate"` each
 parent has its own child-effect covariance.
 
 Every row below includes the same fixed part, `y ~ x`. Here `x` is numeric.
-The entries show the random-effect terms to add.
+The entries show the random-effect terms to add. The crossed example uses sites and observers. The nested example uses plots as children and stands as parents.
 
 | Structure | stLMM | lme4 |
 |:--|:--|:--|

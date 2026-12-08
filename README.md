@@ -58,7 +58,7 @@ Current formula terms include:
 - `dagar_time(area, time, graph = g)` for separable DAGAR-time terms;
 - `resid(...)` for Gaussian residual variance models, including the default homoskedastic variance, fixed row-specific variances, group-specific variances, and scaled direct-estimate variance models.
 
-The `by` argument in `iid()`, `ar1()`, `gp()` and `nngp()` defines independent groups conditional on the covariance parameters. Groups share covariance parameters by default. Use `cov_params = "separate"` to estimate a set for each group.
+The `by` argument in `iid()`, `ar1()`, `gp()` and `nngp()` takes the name of a grouping column in the model data. For example, `ar1(time, by = group)` fits an independent trajectory for each group conditional on the covariance parameters. Groups share covariance parameters by default. Use `cov_params = "separate"` to estimate a set for each group.
 
 Terms can also be multiplied by covariates using formula interactions, for example `x:nngp(...)`, `x:car(...)`, or `x:car_time(...)`, to define structured varying coefficients.
 

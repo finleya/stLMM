@@ -45,8 +45,8 @@ Prediction columns are named \code{mu_1}, \code{mu_2}, and so on, or
 For fits with an estimated Gaussian residual power, \code{resid_delta}
 contains the exponent from each retained iteration. The corresponding
 baseline variance is in \code{tau_sq}. IID and structured term powers have names such as \code{iid_1_scale_delta} or
-\code{gp_1_scale_delta}. A power explicitly shared across components appears
-once, for example as \code{shared_river_delta}. Exponential slopes use names
+\code{gp_1_scale_delta}. A shared power appears once. For example,
+\code{share = "river"} gives the column \code{shared_river_delta}. Exponential slopes use names
 such as \code{resid_slope}, \code{iid_1_scale_slope}, \code{gp_1_scale_slope}
 or \code{shared_sensor_slope}.
 

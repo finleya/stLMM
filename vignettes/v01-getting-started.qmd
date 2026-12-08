@@ -221,7 +221,7 @@ independent_fit <- stLMM(
 )
 ```
 
-With matching priors, this is the same model as `iid(group) + x:iid(group)` and uses the same scalar iid sampler. A single `sigma_sq = ig(3, 1)` also applies those hyperparameters independently to each variance; it does not tie the variances together. Coefficient names in a named prior list must match exactly, including case. Output names identify coefficients, such as `iid_1[coefficient="x"]_sigma_sq`; combined summaries select the formula term with `terms = "iid_1"`. With grouped plots, `cov_params = "separate"` estimates those variances separately for each stand.
+With matching priors, this is the same model as `iid(group) + x:iid(group)` and uses the same scalar iid sampler. A single `sigma_sq = ig(3, 1)` also applies those hyperparameters independently to each variance; it does not tie the variances together. Coefficient names in a named prior list must match exactly, including case. Output names identify coefficients, such as `iid_1[coefficient="x"]_sigma_sq`; combined summaries select the formula term with `terms = "iid_1"`. When the term also uses `by`, `cov_params = "separate"` estimates those variances separately for each parent.
 
 ### Prediction for new groups
 
@@ -236,7 +236,7 @@ Both rows share the same simulated intercept and slope within each posterior dra
 
 ### Parent-specific child effects
 
-To estimate a separate plot covariance for each stand, specify `cov_params = "separate"`.
+Use `iid(child, ~ 1 + x, by = parent)` for intercepts and slopes indexed by parent–child pairs. In this example, plots are nested in stands. Setting `cov_params = "separate"` gives each stand its own plot covariance matrix.
 
 ```r
 stand_fit <- stLMM(

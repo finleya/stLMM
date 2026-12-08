@@ -2,9 +2,9 @@
 
 ## Upgrading from 0.0.9
 
-- Grouped IID terms such as `iid(plot, by = stand)` now share one child
-  variance or covariance matrix across stands by default. To reproduce a
-  previous fit with one variance or covariance matrix per stand, specify
+- Grouped IID terms such as `iid(child, by = parent)` now share one child
+  variance or covariance matrix across parents by default. To reproduce a
+  previous fit with one variance or covariance matrix per parent, specify
   `cov_params = "separate"`.
 - `ar1(time)` now uses elapsed integer lags. If 2010 and 2013 are adjacent
   fitted years, their correlation changes from `phi` to `phi^3`. Supply

@@ -29,7 +29,7 @@ that require a residual SD. Power scaling requires positive values.}
 \code{x}, positive for power scaling. The residual variance at this value is \code{tau_sq}.}
 \item{share}{Optional name for one coefficient used by multiple components. Components
 with the same name must specify the same scale function, covariate and reference. Supply its
-prior once, for example \code{priors = list(scale = list(river = list(delta = normal(0, 0.5))))}.
+prior once. For example, with \code{share = "river"}, use \code{priors = list(scale = list(river = list(delta = normal(0, 0.5))))}.
 Use the same location in \code{starting} or \code{tuning}. Omitting \code{share}
 gives each component its own coefficient. See \link{stLMM-terms}.}
 \item{variance}{Numeric vector or expression evaluated in the model data giving
@@ -106,7 +106,7 @@ baseline variance, the covariate must vary among observed responses. With a
 fixed baseline, at least one observed covariate must differ from the reference.
 For a private residual power the fitted object stores exponent draws in
 \code{fit$samples$scale[, "resid_delta"]}. A shared power appears once, under
-a name such as \code{shared_river_delta}.
+\code{shared_river_delta} when \code{share = "river"}.
 \code{fit$term_description$global$residual$scale_by} records the column name,
 reference, and either the parameter name or the fixed exponent.
 

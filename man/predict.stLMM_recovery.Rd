@@ -55,7 +55,7 @@ draw. One vector is sampled per distinct new group per draw and reused across
 its rows; known groups keep their fitted draws. This uncertainty is included
 in \code{mu_samples}, even when \code{y_samples = FALSE}. Missing group
 labels still error. For iid terms with \code{by}, a new parent uses
-the shared covariance or a stand-specific draw from its term-wide prior under
+the shared covariance or a parent-specific draw from its term-wide prior under
 \code{cov_params = "separate"}. For grouped \code{ar1()}, this option permits a stationary trajectory for an
 unseen group using the shared posterior parameters or, in separate mode,
 the applicable term-wide priors and fixed values.
@@ -167,13 +167,14 @@ For other data-dependent transformations, compute the transformed covariates
 explicitly and apply the same transformation to fitting and prediction data.
 If the fitted formula contains \code{offset()}, the same offset expression is
 evaluated in \code{newdata} and added to the prediction linear predictor.
-For \code{gp(x, y, by = stand)}, \code{nngp(x, y, by = stand)} and their
-space-time forms, supply the stand
-column with the coordinates in \code{newdata}. New sites in a fitted stand
-condition on that stand's recovered field without requiring \code{allow_new_levels}. With \code{joint = TRUE}, new
-sites in the same stand are simulated together. With \code{joint = FALSE},
+For \code{gp(x, y, by = group)}, \code{nngp(x, y, by = group)} and their
+space-time forms, include the column named in \code{by} along with the
+coordinates in \code{newdata}. A new site in a fitted group conditions on
+that group's recovered field. Only an unseen group requires
+\code{allow_new_levels = TRUE} for these terms. With \code{joint = TRUE},
+new sites in the same group are simulated together. With \code{joint = FALSE},
 distinct new sites are drawn from their individual conditional marginals.
-Repeated rows for the same site and stand reuse one draw.
+Repeated rows for the same group and site reuse one draw.
 
 New AR1, GP, and NNGP process nodes are supported. Repeated prediction rows
 sharing a new process node reuse the same simulated latent draw within a

@@ -13,7 +13,7 @@ stLMM(formula, data = parent.frame(), starting = list(), tuning = NULL,
 \item{formula}{A model formula with fixed effects, optional \code{offset()}
 terms, optional iid grouped
 random-effect terms such as \code{iid(group)}, \code{x:iid(group)}, or
-\code{iid(group, ~ 1 + x)} or \code{iid(plot, ~ 1 + x, by = stand)}, and
+\code{iid(group, ~ 1 + x)} or \code{iid(child, ~ 1 + x, by = parent)}, and
 optional structured process terms such as \code{ar1()}, \code{gp()},
 \code{nngp()}, \code{car()}, \code{dagar()}, \code{car_time()}, or
 \code{dagar_time()}.}
@@ -186,8 +186,8 @@ through the active-component list \code{samples}. Empty sample blocks for absent
 model components are \code{NULL}. Estimated exponents and exponential slopes appear in
 \code{samples$scale}, with one column per parameter. For a Gaussian residual
 power the private column is \code{resid_delta}. A process uses a name such as
-\code{gp_1_scale_delta}. A named shared power has a single column such as
-\code{shared_river_delta}. Exponential scaling uses the suffix \code{slope},
+\code{gp_1_scale_delta}. A shared power has one column named for the value of
+\code{share}. For example, \code{share = "river"} gives \code{shared_river_delta}. Exponential scaling uses the suffix \code{slope},
 for example \code{resid_slope} or \code{gp_1_scale_slope}. Covariance Metropolis diagnostics are
 returned as \code{covariance_acceptance} and \code{adaptive_metropolis}. The
 default is one global covariance block; optional blocking and scalar-update
@@ -209,13 +209,13 @@ Grouped IID terms record \code{cov_params} and \code{by_levels} in
 indexes the observed parent--child pairs in \code{level_pairs}. In separate
 mode there is one block per represented parent, ordered by parent factor
 level, and \code{by_level} identifies that parent. Sample columns include
-the parent label in separate mode, e.g. \code{iid_2[stand="north"]_cov[x,(Intercept)]}.
+the parent label in separate mode, e.g. \code{iid_2[parent="A"]_cov[x,(Intercept)]}.
 Input controls use the original formula term name.
 
 For grouped AR1, GP and NNGP terms, the entry for the formula term in
 \code{term_description$process_terms} records the grouping variable,
 represented group levels and \code{cov_params}. In separate mode the sample
-column names identify the group, for example \code{nngp_1[stand="north"]_phi}.
+column names identify the group, for example \code{nngp_1[group="A"]_phi}.
 
 \code{timing$backend} contains \code{proc.time()} CPU and elapsed wall-time
 differences around the entire compiled call. \code{timing$phases} is a named
