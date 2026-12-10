@@ -18,13 +18,3 @@ execute:
 The package vignettes focus on runnable examples. The technical reference provides a more complete description of the model notation, likelihoods, structured process terms, collapsed sampler, sparse linear algebra, recovery, and prediction machinery used by `stLMM`.
 
 [Download the PDF technical reference](../stLMM-modeling-and-software-details.pdf).
-
-The reference covers independent and correlated IID coefficients, shared and group-specific covariance parameters for IID, AR(1), GP and NNGP terms, combined coefficient diagnostics, and fixed or estimated negative-binomial size, including its prior, adaptive update, and use in prediction.
-
-It also explains the rationale and computational trade-offs for separate and experimental jointly collapsed IID sampling, the `collapse_iid` control, and the joint sparse algebra and covariance updates.
-
-The document is intended for readers who want implementation-level detail beyond the user-facing examples. It is most useful when checking how a model formula maps to the latent process representation, how the collapsed sampler is constructed, or how recovery and prediction use the sampled parameters and retained process draws.
-
-## Time indexing
-
-`ar1(time)` uses elapsed integer lags and draws joint conditional paths at new times. The areal space-time terms `car_time()` and `dagar_time()` use ordered-support steps with `time_model = "ar1"` and numeric gaps with `time_model = "exp"`.
