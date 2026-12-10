@@ -46,14 +46,22 @@ VignetteBuilder:
 Config/testthat/edition: 3
 Config/Needs/website:
     dplyr,
+    glmmTMB,
     kableExtra,
     lme4,
+    lmfor,
     lwgeom,
+    MASS,
+    MCMCglmm,
     nimble,
+    nlme,
     patchwork,
     RhpcBLASctl,
     sae,
+    sp,
+    spatstat.geom,
     spdep,
     survey,
     tidyr,
-    tidyverse
+    tidyverse,
+    xfun

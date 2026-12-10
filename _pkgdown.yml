@@ -52,6 +52,9 @@ articles:
   - wa-unit-two-stage-car-time-tcc-fiaunit-var
   - wa-unit-two-stage-continuous-space-time-tcc-fiaunit-var-svc
   - colville-stlmm-vignette
+- title: "Companion to Biometry for Forestry and Environmental Data"
+  contents:
+  - a17-biometry-examples
 - title: "Additional articles"
   contents:
   - a16-small-area-estimation

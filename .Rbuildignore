@@ -35,3 +35,4 @@
 ^vignettes/colville_data/
 ^vignettes/colville_data\.zip$
 ^vignettes/colville-stlmm-vignette\.(qmd|R)$
+^vignettes/biometry-examples\.R$

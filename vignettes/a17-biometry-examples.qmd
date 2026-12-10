@@ -1,0 +1,949 @@
+---
+title: "Biometry examples with stLMM"
+author: "Andrew O. Finley"
+subtitle: "A Bayesian companion to selected analyses in Mehtätalo and Lappi"
+bibliography: references.bib
+link-citations: true
+editor:
+  markdown:
+    wrap: none
+format:
+  html:
+    toc: true
+    toc-depth: 4
+    toc-expand: true
+    embed-resources: true
+    html-math-method: mathml
+execute:
+  message: false
+---
+
+Lauri Mehtätalo and Juha Lappi’s *Biometry for Forestry and Environmental Data: With Examples in R* [-@mehtataloLappi2020] is a wonderful book and an important contribution to the forest biometry community. Its clear explanations and carefully worked examples have much to offer anyone teaching or applying statistics in the environmental sciences. I’m especially grateful that the authors share both their data and their R code, which makes it possible to revisit their examples with other tools, as we do here with stLMM. [Get a copy from the publisher](https://www.routledge.com/Biometry-for-Forestry-and-Environmental-Data-With-Examples-in-R/Mehttalo-Lappi/p/book/9780367508456) · [Authors’ scripts and web examples](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+We follow the authors’ notation for selected analyses from Chapters 4–6 and 8 and compare their estimates with Bayesian fits. Examples that use the same study appear together so readers can follow a model from estimation to inference and prediction.
+
+We skip the nonlinear regression models of Chapter 7 and the multivariate response models of Chapter 9. stLMM currently uses a linear predictor for a single response. Support for multivariate responses is in development.
+
+This article is a work in progress, and I’ll continue to refine it as time permits. I welcome suggestions and corrections through the [stLMM issue tracker](https://github.com/finleya/stLMM/issues) or [by email](mailto:finleya@msu.edu). I’m also happy to review [pull requests](https://github.com/finleya/stLMM/pulls) with proposed edits to the text or code.
+
+```{r}
+#| include: false
+knitr::read_chunk("biometry-examples.R")
+```
+
+```{r article-packages}
+#| code-fold: true
+#| code-summary: Load packages
+#| message: false
+#| output: false
+library(stLMM)
+library(ggplot2)
+```
+
+## Chapter 4. Linear Model
+
+### Barley yield across farms
+
+**Question and data.** How much does two-year mean yield differ between varieties grown at the same farm? Immer, Hayes and Powers grew five varieties at six Minnesota locations in 1931 and 1932. Following Table 4.1 and the authors’ `E4_immer.R`, we average the two annual yields in `MASS::immer` for each variety at each farm. This gives 30 two-year means in bushels per acre. [Barley data and original study citation](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/immer.html)
+
+Run the barley fit, contrast and prediction with `Rscript biometry-examples.R 4.3`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+#### Examples 4.3 and 4.6 — Fitting variety and farm effects {#ex-4-3}
+
+```{r barley-setup}
+```
+
+**Posited model.** In equation (4.10), $\mathbf y=X\boldsymbol\beta+\mathbf e$. The columns of $X$ are the intercept, four variety indicators and five location indicators. The book assumes uncorrelated errors of common variance $\sigma^2$. We use the Gaussian version, $\mathbf e\sim N(0,\sigma^2 I)$. The intercept $\beta_1$ is the expected two-year mean for variety M at location C. The next coefficient $\beta_2$ is the difference P minus M at any one location. With no variety-by-location interaction, the difference is common to all six farms.
+
+**Book estimation.** Example 4.3 sets up the design and its treatment contrasts. Example 4.6 fits it by least squares.
+
+```{r barley-book}
+```
+
+**stLMM estimation.** Fit the same design with stLMM’s default Gaussian model. It uses a flat prior on $\boldsymbol\beta$ and an independent inverse-gamma prior with shape 2 and scale 1 on $\sigma^2$ (`tau_sq`).
+
+```{r barley-fit}
+#| results: hide
+#| message: false
+```
+
+The `beta` table in `summary(barley_fit, burn = 1000)` gives posterior means, SDs and quantiles. Select the two coefficients printed above to see the Bayesian estimates for the same quantities.
+
+```{r barley-summary}
+```
+
+**Comparison.** The table gives all ten coefficients and the residual SD in yield units. The `Var` coefficients compare varieties with M, and the `Loc` coefficients compare farms with C. The book column shows least-squares estimates and 95% confidence intervals. The stLMM column shows posterior means and equal-tailed 95% credible intervals.
+
+```{r barley-comparison}
+#| code-fold: true
+#| code-summary: Compute the comparison table
+#| results: asis
+```
+
+P averaged about eight yield units above M after accounting for location, but its interval includes effects in either direction. T's advantage over M is larger, and both intervals lie above zero. With a flat coefficient prior, the exact posterior mean of each coefficient equals its least-squares estimate under this model. Small differences between the two centers in the table are Monte Carlo variation. The variance prior also affects the credible intervals.
+
+#### Example 4.18 — Comparing M with the average of the other four varieties {#ex-4-18}
+
+The authors examine all ten pairs of varieties and also ask whether M, treated as a control, differs from the average of the other four. For the latter question, the contrast is $(\beta_2+\beta_3+\beta_4+\beta_5)/4$. The book tests whether it is zero with `car::lht`. We can estimate it by averaging the four coefficients within each posterior draw.
+
+```{r barley-contrast}
+```
+
+The other varieties averaged about eight bushels per acre more than M. The credible interval also allows a small advantage for M. This is a statement about the average of four varieties. Individual varieties can differ appreciably from that average.
+
+#### Example 4.20 — Predicting two-year yield at farm D {#ex-4-20}
+
+The authors ask what two-year mean yield a grower might observe for each variety in a future pair of years at farm D. Their `predict.lm` interval includes variation around the regression mean. In stLMM, `y_samples = TRUE` draws a new response at each posterior draw. Each response here is itself a two-year average.
+
+```{r barley-prediction}
+#| code-fold: true
+#| code-summary: Predict a new two-year yield with each fit
+#| results: asis
+```
+
+For variety M, both methods predict about 76 bushels per acre. The Bayesian predictive interval is a little narrower, consistent with the smaller residual SD estimated under the variance prior.
+
+### Stump processing time by machine
+
+**Question and data.** How does processing time change with stump diameter for each of three machines? In `lmfor::stumplift`, `Time` is the measured processing time in seconds for each of 485 stumps. Each machine operated at its own site with its own driver, so the data describe those three machine–site–driver combinations. [Stump study and data](https://cran.r-project.org/web/packages/lmfor/refman/lmfor.html#stumplift)
+
+Run Example 4.7 with `Rscript biometry-examples.R 4.7`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+#### Example 4.7 — Fitting a processing-time curve for each machine {#ex-4-7}
+
+```{r measured-setup}
+```
+
+**Posited model.** Equation (4.11) in Example 4.4 gives processing time $t_i$ as a function of stump diameter $d_i$ and two indicators. $M2_i$ is 1 if machine 2 processed stump $i$ and 0 otherwise. $M3_i$ is defined the same way for machine 3. Both are zero for machine 1.
+
+$$
+\begin{aligned}
+t_i ={}& \beta_1 + \beta_2 d_i + \beta_3 d_i^2 \\
+       &+ \beta_4 M2_i + \beta_5 M2_i d_i + \beta_6 M2_i d_i^2 \\
+       &+ \beta_7 M3_i + \beta_8 M3_i d_i + \beta_9 M3_i d_i^2 + e_i .
+\end{aligned}
+$$
+
+Example 4.7 fits this model to the measured times. In the notation of Section 4.3, the independent Gaussian errors have distribution $\mathbf e \sim N(\mathbf 0,\sigma^2 I)$, where $\sigma^2$ is the common residual variance.
+
+**Book estimation.** The authors fit the nine coefficients and a common residual SD with `nlme::gls` in `E4_stumplift.R`. Machine 1 is the reference. These are its intercept, linear and quadratic coefficients.
+
+```{r measured-book}
+```
+
+**stLMM estimation.** Crossing `Machine` with both diameter terms gives each machine its own quadratic. The posterior summary gives the same three coefficients ($\beta_1,\beta_2,\beta_3$). The book’s $\sigma^2$ is called `tau_sq` in stLMM.
+
+```{r measured-fit}
+#| results: hide
+#| message: false
+```
+
+```{r measured-summary}
+```
+
+**Comparison.** In Example 4.4 (p. 80), the authors set the machine indicators in equation (4.11) to obtain each machine’s curve using illustrative coefficient values. We apply the same calculation to the fitted coefficients from Example 4.7 at 30 cm, a diameter observed for all three machines. Each row gives one machine’s fitted mean time in seconds. The credible interval describes uncertainty in that mean.
+
+```{r measured-comparison}
+#| code-fold: true
+#| code-summary: Compare the fitted curves at 30 cm
+#| results: asis
+```
+
+Subtracting the machine 1 row from the machine 2 row gives $61.2-40.1=21.1$ seconds longer on average for machine 2 at 30 cm. In equation (4.11), the three baseline terms cancel, leaving the contrast $\beta_4+30\beta_5+30^2\beta_6$.
+
+```{r fig-measured-stumps}
+#| fig-cap: "Measured processing times and estimated mean curves over each machine’s observed diameter range. The dashed GLS curve and the blue posterior mean nearly coincide. Shading gives pointwise 95% credible intervals for the mean."
+#| fig-alt: "Three panels show measured processing time against diameter. At 30 cm, machine 2 has the longest estimated mean time and machine 1 the shortest. Both methods give nearly identical curves."
+#| fig-width: 8
+#| fig-height: 3.7
+#| code-fold: true
+#| code-summary: Plot the measured times and fitted curves
+```
+
+There is substantial variation between individual stumps around each curve. The book’s residual SD and its stLMM posterior mean are both about 25 seconds.
+
+```{r measured-sigma}
+#| code-fold: true
+#| code-summary: Compare residual standard deviations in seconds
+```
+
+#### Example 4.9 — Fitting the curves under four covariance structures {#ex-4-9}
+
+How much do the estimated machine curves change if large stumps have more variable processing times, or if successive stumps have correlated errors? The authors use the same 485 measured times and the same mean curves as in 4.7. They specify four covariance matrices $V$ in $\operatorname{var}(\mathbf e)=\sigma^2 V$ and estimate the overall variance $\sigma^2$ under each one. Run this section with `Rscript biometry-examples.R 4.9`.
+
+```{r covariance-setup}
+```
+
+**Book estimation.** The authors calculate GLS directly from each $V$ in `E4_stumplift.R`. These `nlme::gls` fits give the same estimates and standard errors for the first three matrices in Table 4.2. The row order within each machine gives the processing sequence.
+
+```{r covariance-book}
+#| code-fold: true
+#| code-summary: Fit the three GLS reference models
+```
+
+**$V_1$ — Independent errors with diameter-dependent variance.** The book specifies $\operatorname{var}(e_i)\propto d_i^{2.2}$. `power_scale()` acts on the residual SD. Taking the square root gives $\sqrt{d_i^{2.2}}=d_i^{2.2/2}=d_i^{1.1}$, which is why the fit uses `fixed(2.2 / 2)`. stLMM can fit this model directly. Taking 30 cm as the reference makes the baseline SD interpretable in seconds for a 30 cm stump. In all three Bayesian fits we use flat priors on the regression coefficients and independent half-$t$ priors (3 degrees of freedom, scale 25 seconds) on the unknown SDs.
+
+```{r covariance-v1}
+#| results: hide
+```
+
+**$V_2$ — Within-machine AR(1) with constant variance.** The authors model all deviations from each machine’s mean curve with a single AR(1) error process. They fix its lag-one correlation at 0.9 and estimate one variance, with no separate component for independent measurement error. stLMM does not yet implement AR(1) residual covariance, so it cannot fit $V_2$ directly. Our alternative estimates two variances. One is for a latent `ar1()` process with lag-one correlation fixed at 0.9. The other is for independent stump-to-stump variation, which can include both timing error and genuine differences in lifting difficulty.
+
+```{r covariance-v2}
+#| results: hide
+```
+
+**$V_3$ — Within-machine AR(1) with diameter-dependent variance.** The authors let larger stumps have more variable processing times and fix the correlation between successive errors on each machine at 0.9. Because stLMM cannot currently fit this covariance directly, we use the latent AR(1) process and independent residual from our $V_2$ fit and scale both SDs by $(d_i/30)^{1.1}$. This lets the spread increase with diameter while keeping the fraction of variance due to the AR(1) process constant.
+
+```{r covariance-v3}
+#| results: hide
+```
+
+**Comparison at 30 cm.** Table 4.2 reports all nine coefficients and their standard errors. In the text of Example 4.9 (p. 93), the authors note that the choice of error covariance particularly affects the estimates of $\beta_1$, $\beta_4$ and $\beta_7$. At **zero diameter**, these give the mean for machine 1 and the differences for machines 2 and 3 relative to machine 1. Zero is outside the observed diameter range. At 30 cm, where each machine processed six stumps, the mean and the two differences also depend on the linear and quadratic diameter terms in equation (4.11). The table gives these combinations for the mean curves, averaging over the within-machine process. All entries are in seconds. The GLS standard error in parentheses estimates how much the contrast estimate would vary across repeated samples under the fitted error model. The stLMM posterior SD summarizes uncertainty about the contrast given these data, averaging over uncertainty in the variance parameters. The original nine coefficients are available in `example_4_9()$coefficients`.
+
+```{r covariance-comparison}
+#| code-fold: true
+#| code-summary: Compare mean processing times and their uncertainty at 30 cm
+#| results: asis
+```
+
+For $V_1$, the two analyses use the same covariance model. For $V_2$ and $V_3$, they target the same mean contrasts under different assumptions about serial dependence. For example, both $V_3$ fits put machine 2 about 22 seconds above machine 1 at 30 cm. The book’s residual AR(1) model gives a standard error of 25.8 seconds. The stLMM model with a latent AR(1) process and independent stump-to-stump variation gives a posterior SD of 5.1 seconds.
+
+**What does one unusually slow stump tell us about the next?** For the stLMM alternatives to $V_2$ and $V_3$, write the processing-time error at 30 cm as $e_i=w_i+\epsilon_i$. The AR(1) process has variance $\sigma_w^2$. The stump-specific errors have variance $\tau^2$ and are independent across stumps and independent of the process. Both components contribute to the total SD, but only the process contributes covariance between successive stumps on the same machine. At each posterior draw we calculate
+
+$$
+\operatorname{SD}(e_i)=\sqrt{\sigma_w^2+\tau^2},\qquad
+\operatorname{Corr}(e_i,e_{i+1})=\frac{0.9\,\sigma_w^2}{\sigma_w^2+\tau^2}.
+$$
+
+For $V_3$, scaling both components by the same diameter function leaves the correlation unchanged. Brackets give 95% credible intervals.
+
+```{r covariance-correlation}
+#| code-fold: true
+#| code-summary: Compare total error SD and lag-one correlation
+#| results: asis
+```
+
+In the book’s $V_3$, the entire error follows the AR(1) process, so 0.9 is the correlation between successive errors. In our alternative, the process accounts for about 19.4% of the total variance on average across posterior draws, giving a mean correlation of $0.9 \times 0.194 \approx 0.175$. The two values describe different assumptions about how much variation carries over to the next stump.
+
+**$V_4$ — Compound symmetry with correlation fixed at 0.5.** stLMM cannot fit $V_4$ as specified in Example 4.9. To keep the within-machine correlation at 0.5 while estimating the overall variance, the machine-intercept variance and the residual variance must be equal. stLMM has no option to estimate those two variances as a single shared parameter.
+
+#### Example 4.11 — Residual variance as a power of fitted time {#ex-4-11}
+
+Do stumps that take longer to process also show more variation in processing time? The authors keep the mean curves from 4.7 and fit $\operatorname{var}(e_i)=\sigma^2|\hat y_i|^{2\delta}$ with `nlme::varPower()`. Here $\hat y_i$ is fitted processing time. They estimate $\delta$ at 0.88.
+
+stLMM allows the power to act on an observed covariate such as diameter. In the book’s model, changing a curve coefficient also changes $\hat y_i$ and hence the residual variance. The coefficient update then loses its Gaussian conjugacy, so stLMM cannot fit this model directly.
+
+#### Example 4.12 — Correlation between successive stumps {#ex-4-12}
+
+The authors’ `corAR1(form = ~ 1 | Machine)` specifies the same residual correlation structure as $V_3$ in Example 4.9. Within a machine, errors $h$ positions apart in processing order have correlation $\phi^h$. Different machines have independent error sequences.
+
+What changes is how the correlation and residual spread are specified. In $V_3$ the authors fix $\phi=0.9$ and make residual SD proportional to observed diameter raised to the power 1.1. In 4.12 they estimate $\phi$ and let residual SD depend on fitted time through $\sigma|\hat y_i|^\delta$. They obtain $\hat\phi=0.145$ and $\hat\delta=0.862$. stLMM cannot reproduce this fit directly because it supports neither fitted-time residual scaling nor AR(1) covariance in `resid()`.
+
+#### Example 4.13 — Checking the stump residuals {#ex-4-13}
+
+The authors check residual spread against machine, diameter and fitted time, and examine autocorrelation in processing order. The stLMM fit from 4.7 supports these checks for the constant-variance model. The later panels use Pearson residuals from 4.11 and normalized residuals from 4.12. Reproducing those panels requires the fitted-time variances and, for the normalized residuals, the within-machine correlations from those fits.
+
+#### Example 4.15 — Simplifying the machine curves {#ex-4-15}
+
+The authors use $F$-tests to simplify the curves. Their reduced model, equation (4.41), gives machine 1 a straight line and machines 2 and 3 a common slope and curvature with separate intercepts. stLMM can fit this mean structure. The authors retain the fitted-time variance and AR(1) errors from 4.12, so fitting the reduced curves in stLMM would answer the shape question under different error assumptions.
+
+#### Example 4.17 — Inference for individual curve coefficients {#ex-4-17}
+
+The authors report coefficient estimates, standard errors and $t$-tests for the reduced model from 4.15. For example, the `Machine2` coefficient is the intercept difference between machines 2 and 1. stLMM can summarize posterior draws for that contrast under an alternative error model. Its uncertainty would reflect that choice because the book’s fit uses both fitted-time scaling and serial correlation.
+
+#### Example 4.19 — Comparing the three error models {#ex-4-19}
+
+The authors hold the mean curves fixed in form and compare the fits from 4.7, 4.11 and 4.12 using likelihood-ratio tests. Their data favor adding fitted-time scaling and then within-machine correlation. Only the first of these three models has a direct stLMM fit, so a comparison using stLMM’s available error structures would compare different models.
+
+#### Example 4.21 — Predicting a sequence of processing times {#ex-4-21}
+
+For machine 2, the authors predict processing times for stumps from 20 to 60 cm in diameter, in that processing order. They distinguish uncertainty in the mean curve from the wider interval for an individual stump. Both quantities are available for the stLMM model in 4.7. The book uses the reduced fit from 4.15, where the residual spread varies with fitted time and the errors along the sequence are correlated. Predictions from 4.7 therefore cannot reproduce the book’s intervals.
+
+### Soil zinc along the Meuse
+
+#### Example 4.14 — River distance and spatial variation in zinc {#ex-4-14}
+
+**Question and data.** How do the level and spread of soil zinc change with distance from the Meuse, and how similar are nearby sites after accounting for that trend? The authors use 155 topsoil samples (`sp::meuse`) and river-bank coordinates (`sp::meuse.riv`). Their script `E4_meuse.R` computes $r_i$ as the shortest distance to the river plus 10 m, expressed in kilometres. Run this example with `Rscript biometry-examples.R 4.14`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r}
+#| ref.label: !expr c("meuse-transforms", "meuse-setup")
+#| code-fold: true
+#| code-summary: Calculate river distance and the spline term
+```
+
+**Book estimation.** The mean zinc concentration is $\beta_1+\beta_2r_i+\beta_3a_{1i}$, where $a_{1i}$ is the natural cubic spline term built from the 10th, 50th and 90th percentiles of river distance. All three `nlme::gls` fits use residual SD $\sigma r_i^\delta$. The first assumes independent errors. The second adds exponential spatial correlation with zero nugget. The third allows a nugget for local variability or measurement error. The authors select the third model and note that there are few close pairs of sampling sites to distinguish the two spatial models.
+
+```{r meuse-book}
+```
+
+Running the authors’ script gives an exponential range of 199 m and a nugget fraction of 0.382, the values described in the text of 4.14 and used in 4.22. The printed R output on p. 111 gives 149.3 m and 0.231. The GLS column below uses the companion-script fit.
+
+**stLMM estimation.** Here river distance is observed at every site, so `power_scale()` can reproduce the independent model directly. A reference of 1 km puts the residual SD on the same scale as the book’s $\sigma$. The independent GLS fit gives $\hat\delta=$ `r sprintf("%.2f", as.numeric(coef(book_ind$modelStruct$varStruct)))`.
+
+```{r meuse-independent}
+#| results: hide
+#| message: false
+```
+
+The independent stLMM fit gives a posterior median of `r sprintf("%.2f", median(ind_delta))` for $\delta$. For the authors’ final model, add an exponential `gp(x, y)`. Give the GP and the independent residual the same distance exponent so that both SDs change with distance to the river. The spatial correlation decays with the separation between sites, measured in metres. With GP variance $\sigma_w^2$ and residual variance $\tau^2$ at 1 km, the book’s range is $1/\phi$, and its nugget fraction is $\tau^2/(\sigma_w^2+\tau^2)$. The intermediate zero-nugget fit has no direct stLMM equivalent because this Gaussian model requires positive independent residual variance.
+
+We use flat coefficient priors, independent half-$t$ priors (3 degrees of freedom, scale 150 mg/kg) on the baseline SDs, and a $N(0,0.5^2)$ prior on $\delta$. The prior on range is lognormal with median 300 m before truncation, log-SD 1, and bounds of 3 to 30,000 m.
+
+```{r meuse-spatial}
+#| results: hide
+#| message: false
+```
+
+**Comparison.** The table compares the final GLS estimates with stLMM posterior medians and 95% credible intervals on the book’s parameter scales.
+
+```{r meuse-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Put the GP and residual estimates on the book’s scales
+```
+
+Doubling the distance to the river multiplies the residual SD by $2^\delta$. The estimated multiplier is `r sprintf("%.2f", 2^coef(book_final$modelStruct$varStruct))` under GLS and `r sprintf("%.2f", median(2^draws$shared_river_delta))` under stLMM. Both fits put the greater spread near the river. The posterior interval for the spatial range is wide, so the data leave appreciable uncertainty about how far spatial dependence extends.
+
+```{r fig-meuse-trend}
+#| fig-cap: "Observed zinc concentrations, the GLS mean curve (dashed) and the stLMM posterior mean curve (blue). The band is a pointwise 95% credible interval for the mean trend over river distance."
+#| fig-alt: "Zinc concentrations are generally higher and more variable near the river. The two estimated mean curves follow a similar nonlinear decline."
+#| fig-width: 7
+#| fig-height: 3.6
+#| code-fold: true
+#| code-summary: Plot the observed concentrations and fitted mean curves
+```
+
+#### Example 4.22 — Predicting zinc at 34 new sites {#ex-4-22}
+
+How much does knowing the zinc concentrations at nearby sampling sites change a prediction based on river distance alone? The authors return to the final GLS model from [Example 4.14](#ex-4-14) and predict a new soil measurement at each of 34 locations along the Meuse. We use their grid, calculate river distance at each new site and reuse the spline knots from the original 155 observations. Run the fits and predictions together with `Rscript biometry-examples.R 4.22`. In an R session, `example_4_22(fit)` reuses a fit returned by `example_4_14()`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r meuse-grid}
+#| code-fold: true
+#| code-summary: Build the authors’ prediction grid
+```
+
+**Book prediction.** Kriging starts with the river-distance trend and adds a weighted average of the observed deviations from that trend. For Figure 4.13, the authors calculate the prediction and its standard error separately at each location, using the observed sites each time. The authors also give a matrix calculation in `E4_meuse.R` for the joint prediction errors. We use that version here. It uses each location’s own design row in the standard error calculation, where the site-by-site loop uses the first row throughout. The predicted concentrations agree under both calculations.
+
+```{r meuse-kriging}
+#| code-fold: true
+#| code-summary: Calculate the GLS predictions and their prediction-error covariance
+```
+
+**stLMM prediction.** We recover the spatial effects for 50 posterior draws from each chain of the GP fit in 4.14. With `joint = TRUE`, each draw gives a possible spatial field across all 34 sites conditional on the sampled parameters and observed-site effects. With the default `joint = FALSE`, the GP draws the remaining variation at each new site independently, conditional on those same quantities. Both settings give the same predictive distribution at any one site. Their difference matters when averaging several sites. We request `y_samples = TRUE` to include independent variation in each new soil measurement.
+
+```{r meuse-gp-predict}
+```
+
+**Nearest-neighbor approximation.** With 155 observed sites we can fit the full GP and see how closely an NNGP reproduces its predictions. We keep the trend, exponential kernel, priors and river-distance scaling from 4.14. The `nngp()` term conditions each observed site on up to 15 earlier neighbors. During joint prediction, the default Vecchia method can also use earlier simulated grid sites as neighbors. This carries spatial dependence through a draw of the whole grid.
+
+```{r meuse-nngp}
+```
+
+**Comparison.** The table gives concentrations in mg/kg for the grid site closest to the grid centroid and for the equally weighted average of 34 new soil measurements. The GLS rows give the standard error of prediction. The stLMM rows give the standard deviation of the posterior predictive distribution.
+
+```{r meuse-grid-summary}
+#| results: asis
+#| code-fold: true
+#| code-summary: Summarize predictions for a site and for the grid average
+```
+
+For the grid average, the book’s standard error is $\sqrt{\mathbf{1}^{\mathsf T}S\mathbf{1}}/34$, where $S$ is its full prediction-error covariance matrix. For stLMM, we average the 34 measurements within each joint draw and summarize those averages. With the same full GP fit, the predictive SD of the average is `r sprintf("%.0f", sd(rowMeans(gp_y)))` mg/kg with joint draws and `r sprintf("%.0f", sd(rowMeans(sitewise_y)))` mg/kg with conditionally independent draws. The latter still share parameters and observed-site effects, but omit the remaining spatial covariance between new sites.
+
+Across the 34 sites, the median absolute difference between the estimated NNGP and full GP posterior means is `r sprintf("%.0f", median(abs(nn_mu - gp_mu)))` mg/kg. The map shows where local measurements move each prediction above or below its fitted river-distance trend.
+
+```{r fig-meuse-kriging}
+#| fig-cap: "Spatial adjustment to predicted zinc concentration. Each square is a grid site, crosses are observed sampling sites and the line follows the river bank. All panels use the same color scale."
+#| fig-alt: "Three maps compare the change from trend-only predictions at the same 34 locations under GLS, the full GP and the NNGP."
+#| fig-width: 8
+#| fig-height: 4.0
+#| code-fold: true
+#| code-summary: Map the spatial adjustment under each model
+```
+
+## Chapter 5. Linear mixed-effects models
+
+### Scots pine height across plots
+
+#### Example 5.1 — Mean height of a tree or of a plot? {#ex-5-1}
+
+**Question and data.** The authors use 1,678 Scots pine heights from 56 plots in North Karelia (`lmfor::spati2`). The plots contribute between 7 and 105 trees each. How does the estimate of mean height change when every tree gets equal weight, when every plot gets equal weight, or when we estimate plot means together? Run this example with `Rscript biometry-examples.R 5.1`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r height-setup}
+```
+
+**Book estimation.** For tree $j$ on plot $i$, the first model uses a common mean $\mu$ and the second gives each plot its own mean $\beta_i$. In the third model, equation (5.3), $y_{ij}=\mu+b_i+\epsilon_{ij}$. Plot effects $b_i\sim N(0,\sigma_b^2)$ are independent across plots, and within-plot errors $\epsilon_{ij}\sim N(0,\sigma^2)$ are independent of one another and of the plot effects. A plot’s mean height is $\mu+b_i$. The authors fit the three models in `E5_spati.R`. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r height-book}
+```
+
+**stLMM estimation.** The first two formulas carry over directly. In the third, `iid(plot)` adds a random intercept for each plot. We use a half-$t$ prior with 3 degrees of freedom and scale 5 m for the between-plot SD, $\sigma_b$, and the package defaults for the fixed effects and residual variance. With `collapse_iid = TRUE` the sampler integrates over the plot effects. We recover them below to estimate the individual plot means.
+
+```{r height-stlmm}
+#| results: hide
+```
+
+**Comparison.** All entries are in metres. In the fixed-plot model, we average the 56 estimated plot means with equal weight. In the random-intercept model, $\mu$ is the population mean of the plot means.
+
+```{r height-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Extract the means and standard deviations from the three fits
+```
+
+The average measured tree is 9.57 m tall. Giving each plot equal weight brings the mean to 12.32 m because the more heavily sampled plots tend to have shorter trees. The random-intercept fit puts the population mean at about 12.3 m and assigns more variation to differences between plots than to differences among trees on the same plot.
+
+The authors print `coef(book_mixed)` for the first five plots. To obtain the corresponding Bayesian estimates of $\mu+b_i$, predict the mean for one row per plot and average its posterior draws.
+
+```{r height-plot-predictions}
+```
+
+```{r height-plot-table}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare observed and fitted means for the first five plots (m)
+```
+
+Plot 2 illustrates the modest amount of pooling here. Its 17 trees average 14.40 m, and the mixed model pulls its estimated mean slightly toward the population mean of 12.3 m.
+
+#### Examples 5.20–5.21 — How much weight does a plot’s own mean receive? {#ex-5-20}
+
+The authors return to the random-intercept model from [Example 5.1](#ex-5-1). When one tree on a new plot measures 17 m, the book predicts a plot mean of 15.89 m. On plot 1, where 20 trees average 12.56 m, the prediction rounds to 12.56 m. Run this comparison with `Rscript biometry-examples.R 5.20`.
+
+The estimated plot mean is $\mu+w_i(\bar h_i-\mu)$, with $w_i=n_i\sigma_b^2/(\sigma^2+n_i\sigma_b^2)$. With no trees the prediction starts at $\mu$. The book inserts the REML variances into the weight and the conditional SD of the plot effect, $\sigma_b\sqrt{1-w_i}$. We calculate both quantities at each stLMM posterior draw and report their averages. The SD measures uncertainty about the plot effect given the model parameters.
+
+```{r height-shrinkage}
+#| results: asis
+#| code-fold: true
+#| code-summary: Calculate the weight on the plot mean and the conditional SD in metres
+```
+
+Both fits give a single measured tree about 77% of the weight and a sample of 20 about 98.5%. Over that range the conditional SD of the plot effect drops from about 2.4 m to 0.61 m.
+
+#### Example 5.2 — Height and diameter with a common slope {#ex-5-2}
+
+**Question and data.** Can one diameter slope describe all 56 Scots pine plots? The authors return to `lmfor::spati2`, with tree height $h$ in metres and diameter at breast height $d$ in centimetres. Näslund’s height–diameter curve can be written as a straight line by using $y=d/\sqrt{h-1.3}$ as the response. The Gaussian errors in this example are on that transformed scale. Run it with `Rscript biometry-examples.R 5.2`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r diameter-setup}
+```
+
+**Book estimation.** In `E5_spati.R` the authors first draw a separate regression line for each plot. They then fit $y_{ij}=\beta^{(1)}+\beta^{(2)}d_{ij}+b_i+\epsilon_{ij}$. As in [Example 5.1](#ex-5-1), $b_i$ is the plot intercept departure with variance $\sigma_b^2$, and $\epsilon_{ij}$ is the within-plot error with variance $\sigma^2$. Every plot now has the same diameter slope, $\beta^{(2)}$.
+
+```{r diameter-book}
+```
+
+**stLMM estimation.** Adding `d` to the fixed effects gives the same common slope. We use a half-$t$ prior with 3 degrees of freedom and scale 1 on the between-plot SD in the transformed units.
+
+```{r diameter-stlmm}
+```
+
+The authors use `coef()` to show the intercepts of the first three plots. After recovering the plot effects, `summary(type = "combined")` summarizes posterior draws of the same quantity, $\beta^{(1)}+b_i$.
+
+```{r diameter-coefficients}
+#| code-fold: true
+#| code-summary: Extract the plot-specific intercepts
+```
+
+```{r diameter-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare coefficients and standard deviations on the transformed scale
+```
+
+**Comparison.** Both fits give a slope of about `r sprintf("%.3f", mean(draws$d))` per centimetre of diameter on the transformed scale. After accounting for diameter, the book attributes `r sprintf("%.0f%%", 100 * book_fraction)` of the remaining variance to differences between plots, $\sigma_b^2/(\sigma_b^2+\sigma^2)$. The stLMM posterior mean of that fraction is `r sprintf("%.0f%%", 100 * mean(fraction))`.
+
+```{r fig-diameter-slopes}
+#| fig-cap: "Following Figure 5.1, each gray line spans the observed diameters on one plot. The separate regressions allow both intercepts and slopes to vary. In the stLMM fit the plot lines are parallel, and the blue line shows the population mean on the transformed scale."
+#| fig-alt: "The fitted lines for individual plots have visibly different slopes in the left panel. In the right panel the random intercept shifts each line vertically while all lines share the same slope."
+#| fig-width: 7
+#| fig-height: 3.4
+#| code-fold: true
+#| code-summary: Draw the separate regressions and the fitted common-slope model
+```
+
+The separate regressions suggest that plots differ in slope as well as intercept. The authors take up that question in [Example 5.3](#ex-5-3).
+
+#### Example 5.3 — Allowing the diameter slope to vary by plot {#ex-5-3}
+
+**Question and data.** Do plots with steeper height–diameter lines also have different intercepts? The authors use the same 1,678 trees and transformed response $y=d/\sqrt{h-1.3}$ as in [Example 5.2](#ex-5-2). Run this example with `Rscript biometry-examples.R 5.3`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r plot-slopes-setup}
+#| code-fold: true
+#| code-summary: Load the observations and calculate the transformed response
+```
+
+**Book estimation.** In equation (5.9), the line for plot $i$ has intercept $\beta^{(1)}+b_i^{(1)}$ and slope $\beta^{(2)}+b_i^{(2)}$. The two plot departures have a joint normal distribution with mean zero and covariance matrix $D_*$. The authors estimate the two variances and their covariance by REML.
+
+```{r plot-slopes-book}
+```
+
+**stLMM estimation.** Put the intercept and diameter inside the same `iid()` term to estimate their covariance. With diameter in centimetres, we give $D_*$ an inverse-Wishart prior with 4 degrees of freedom and scale matrix $\operatorname{diag}(1,0.01)$. We use a half-$t$ prior with 3 degrees of freedom and scale 1 for the within-plot SD.
+
+```{r plot-slopes-stlmm}
+```
+
+**Comparison.** The table gives the population line and shows how much intercepts and slopes vary among plots. For stLMM we calculate the correlation within each posterior draw.
+
+```{r plot-slopes-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Summarize the population coefficients and the plot covariance
+```
+
+Both fits put the population slope near 0.233. Allowing the slope to vary reduces the estimated within-plot SD from about 0.38 in 5.2 to 0.245 here. The book estimates an intercept–slope correlation of `r sprintf("%.2f", cov2cor(D)[1, 2])`, compared with a stLMM posterior mean of `r sprintf("%.2f", mean(rho))` (95% credible interval `r paste(sprintf("%.2f", quantile(rho, c(.025, .975))), collapse = " to ")`). Steeper lines tend to have lower intercepts. As the authors point out, that correlation depends on where diameter is centered. Here the intercept is the fitted value at zero diameter.
+
+The authors print `coef(book_slopes)` for the first three plots. In stLMM, `summary(type = "combined")` adds each plot’s departures to the population coefficients within each draw.
+
+```{r plot-slopes-coefficients}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare the fitted intercept and slope for the first three plots
+```
+
+```{r fig-plot-slopes}
+#| fig-cap: "Fitted lines on the transformed scale, following Figure 5.2. Each gray line spans the observed diameters on one plot. The blue line is the estimated population relationship."
+#| fig-alt: "Both methods show similar variation in intercepts and slopes among the 56 plot lines."
+#| fig-width: 7
+#| fig-height: 3.4
+#| code-fold: true
+#| code-summary: Plot the fitted lines from both models
+```
+
+#### Example 5.10 — Does residual variation change with diameter? {#ex-5-10}
+
+**Question and data.** The residuals from [Example 5.3](#ex-5-3) appear more variable among small trees. The authors keep the same plot-specific intercepts and slopes and ask whether the within-plot residual SD changes with diameter. We use the same 1,678 Scots pines from `lmfor::spati2`, with response $y=d/\sqrt{h-1.3}$ and observed diameter $d$ in centimetres. Run this example with `Rscript biometry-examples.R 5.10`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r diameter-power-setup}
+#| code-fold: true
+#| code-summary: Load the observations and transform height
+```
+
+**Book estimation.** In equation (5.15), the residual variance for tree $j$ on plot $i$ is $\sigma^2 |d_{ij}|^{2\delta}$. The authors fit this model with `nlme::varPower()` in `E5_spati.R`. A negative $\delta$ would mean smaller residual SD for larger trees, while $\delta=0$ gives the constant SD from 5.3.
+
+```{r diameter-power-book}
+```
+
+Following Figure 5.4, the upper panel shows the residuals from the constant-SD fit after accounting for each plot’s fitted intercept and slope. The whiskers are similar in length, even though more extreme residuals are visible at small diameters. The counts below show that `r sum(spati2$d <= 15)` trees have diameters of 15 cm or less, while only `r sum(spati2$d > 30)` exceed 30 cm.
+
+```{r fig-diameter-power}
+#| fig-cap: "Within-plot residuals on the transformed response scale (top). As in the authors’ script, whiskers show the mean ± 1.96 sample SDs in ten diameter groups defined by deciles. The histogram (bottom) gives tree counts in 5 cm intervals on the same diameter axis."
+#| fig-alt: "The residual whiskers are of similar length across diameter groups. The counts peak in the 5 to 10 cm interval and fall to one tree above 50 cm."
+#| fig-width: 7
+#| fig-height: 4.8
+#| code-fold: true
+#| code-summary: Plot the authors’ residual whiskers and count trees by diameter
+```
+
+**stLMM estimation.** We use `resid(scale_by = power_scale(d, reference = 20))` to model the residual SD as $\tau(d/20)^\delta$, where $\tau$ is the SD at 20 cm. On the book’s scale, $\tau=\sigma\,20^\delta$. We retain the plot covariance prior from 5.3, give $\tau$ a half-$t$ prior with 3 degrees of freedom and scale 1, and use $\delta\sim N(0,0.5^2)$.
+
+```{r diameter-power-stlmm}
+```
+
+**Comparison.** Doubling diameter multiplies residual SD by $2^\delta$. This ratio has the same interpretation in both fits.
+
+```{r diameter-power-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare the exponent, SD at 20 cm and SD ratio
+```
+
+Both fits estimate about a 3% increase in residual SD when diameter doubles. The posterior interval for the ratio includes 1, consistent with the authors’ conclusion that a constant residual SD describes these data well.
+
+#### Example 5.17 — Two Bayesian fits of the random-slope model {#ex-5-17}
+
+**Question and data.** The authors return to the 1,678 Scots pines in `lmfor::spati2` and fit the [random-slope model from 5.3](#ex-5-3) using `MCMCglmm`. We compare its estimates with stLMM for the transformed response $y=d/\sqrt{h-1.3}$. Run this example with `MCMCglmm` installed and `Rscript biometry-examples.R 5.17`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r bayes-slopes-setup}
+#| code-fold: true
+#| code-summary: Load the observations and transform height
+```
+
+**Book estimation.** In `E5_spati.R`, `us(1 + d):plot` gives each plot a correlated intercept and diameter slope. The authors retain 2,000 posterior draws.
+
+```{r bayes-slopes-book}
+```
+
+**stLMM estimation.** `iid(plot, ~ 1 + d)` gives the same random effects. The fixed-effect and residual variance priors match. For the $2\times2$ plot covariance, the book uses `nu = 0.02`, an improper inverse-Wishart prior. stLMM requires more than one degree of freedom, so we use the proper prior from 5.3. [MCMCglmm prior parameterization](https://search.r-project.org/CRAN/refmans/MCMCglmm/html/rIW.html)
+
+```{r bayes-slopes-stlmm}
+```
+
+**Comparison.** Entries are posterior means with equal-tailed 95% credible intervals. The plot correlation is calculated within each draw.
+
+```{r bayes-slopes-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Summarize coefficients, variances and the plot correlation
+```
+
+Both fits give a population slope of about 0.233 and a negative intercept–slope correlation. The clearest difference is in the plot intercept variance, with posterior means of `r sprintf("%.3f", mean(book_draws[, "intercept_var"]))` under `MCMCglmm` and `r sprintf("%.3f", mean(st_draws[, "intercept_var"]))` under stLMM.
+
+#### Example 5.19 — Calibrating a curve with two trees on a new plot {#ex-5-19}
+
+**Question and data.** How much can two measured trees tell us about a new plot’s height–diameter curve? The authors take the 56-plot model from [Example 5.3](#ex-5-3) and suppose that two trees on another plot have heights of 2.3 and 5.7 m at diameters of 2.7 and 10.8 cm. Run this example with `Rscript biometry-examples.R 5.19`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r calibration-setup}
+#| code-fold: true
+#| code-summary: Load the original plots and enter the two calibration trees
+```
+
+**Book estimation.** On the fitted scale $y=d/\sqrt{h-1.3}$, each plot has its own intercept and slope. The authors hold the REML estimates from the original plots fixed. For the new plot they compare its two observed $y$ values with the population line, then use the fitted plot covariance $D_*$ and residual variance $\sigma^2$ to estimate the two plot departures. Adding those departures to $\beta$ gives the calibrated line.
+
+```{r calibration-book}
+#| code-fold: true
+#| code-summary: Calculate the population and calibrated coefficients as in the authors’ script
+```
+
+**stLMM estimation.** Give the two measured trees a common new plot ID and include their responses in the fit, using the priors from 5.3. The two measurements now inform their plot effects and the shared parameters. After `recover()`, the combined coefficients give the local intercept and slope.
+
+```{r calibration-stlmm}
+#| code-fold: true
+#| code-summary: Fit the augmented data and extract the population and calibrated coefficients
+```
+
+**Comparison.** The calibrated intercepts differ by about `r sprintf("%.2f", abs(bayes_lines[2, 1] - book_lines[2, 1]))` on the fitted scale. At 10 cm, within the range of the two measurements, the fitted lines give $y=$ `r sprintf("%.2f", sum(book_lines[2, ] * c(1, 10)))` (book) and `r sprintf("%.2f", sum(bayes_lines[2, ] * c(1, 10)))` (stLMM).
+
+What height would we predict for another 10 cm tree? The book first back-transforms the fitted line using $h=1.3+d^2/y^2$, then adds a second-order Taylor correction for variation around it. For stLMM we draw a new tree response on the fitted scale and back-transform each draw to metres [@stowEtAl2006]. We report the median and a 95% predictive interval. A Gaussian $y$ has positive density near zero, so $1/y^2$ has no finite expectation. The book’s Taylor value is an approximation, and the predictive median has a different interpretation.
+
+```{r calibration-height}
+#| results: asis
+#| code-fold: true
+#| code-summary: Predict a 10 cm tree on an unsampled plot and on the calibrated plot
+```
+
+For the unsampled plot, `allow_new_levels = TRUE` draws a fresh intercept and slope from the plot distribution. For the calibrated plot, `predict()` uses the effects informed by the two measured heights. Both predictions include within-plot variation. Measuring those two trees shifts the height prediction downward and narrows its interval.
+
+#### Example 5.22 — Can plot characteristics explain differences in slopes? {#ex-5-22}
+
+**Question and data.** In the Scots pine model from [Example 5.3](#ex-5-3), plots have different diameter slopes. The authors ask whether some of that variation can be explained by plot mean diameter $\bar d_i$ and the number of measured trees $n_i$. Both come from the 1,678 trees in `lmfor::spati2`. Run this fit and its interval comparison with `Rscript biometry-examples.R 5.22`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r plot-predictors-setup}
+#| code-fold: true
+#| code-summary: Calculate the transformed response and plot mean diameter
+```
+
+**Book estimation.** The authors inspect plot slope departures against $\bar d_i$ and $n_i$, first add $d_{ij}\bar d_i$ to the fixed effects, then add $d_{ij}n_i$. Each fit retains the correlated plot intercept and slope.
+
+```{r plot-predictors-book}
+```
+
+The table summarizes the patterns in their diagnostic plots as correlations across the 56 estimated slope departures. Adding mean diameter accounts for most of its association with the slopes. An association with tree count remains until the count interaction is included.
+
+```{r plot-predictors-diagnostics}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare the remaining slope departures across plots at each step
+```
+
+**stLMM estimation.** We fit their final model, equation (5.47), on the same transformed scale. The expected population slope for plot $i$ is $\beta_2+\beta_3\bar d_i+\beta_4 n_i$. The `iid()` term describes the remaining departures from that slope and the common intercept. We use the covariance and residual priors from 5.3.
+
+```{r plot-predictors-stlmm}
+```
+
+#### Examples 5.25–5.26 — Intervals and estimates for the final model {#ex-5-25}
+
+The authors obtain approximate 95% confidence intervals with `nlme::intervals()` in 5.25 and also check them by parametric bootstrap. Their Table 5.3 in 5.26 reports the same final fit. Here we compare the `nlme` intervals with equal-tailed posterior credible intervals. We use the SD scale printed by `intervals()` for the plot and residual variation. Run the table directly with `Rscript biometry-examples.R 5.25`.
+
+```{r plot-predictors-intervals}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare coefficients, standard deviations and intercept–slope correlation
+```
+
+**Comparison.** At the same tree count, a 1 cm increase in plot mean diameter lowers the fitted diameter slope by about 0.0047 in both analyses. At the same mean diameter, ten more measured trees are associated with an increase of about 0.0086 in that slope. Both effects refer to $y=d/\sqrt{h-1.3}$. The largest relative difference among the SDs is for the plot intercept, `r sprintf("%.3f", book_ci[5, "est."])` under REML and `r sprintf("%.3f", mean(values$intercept_sd))` under stLMM. Both analyses estimate a negative intercept–slope correlation.
+
+### Wood strength across ring classes
+
+#### Example 5.4 — Tree effects for three ring classes {#ex-5-4}
+
+**Question and data.** At the same wood density, how does breaking resistance vary from pith to bark, and how similar are samples from the same tree? The authors use `lmfor::BrkRes`, with 274 specimens from 118 silver birches. Ring class 1 is closest to the pith and class 3 is farthest. Resistance is measured in MPa and density in g/cm³. Run this example with `Rscript biometry-examples.R 5.4`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r ring-setup}
+#| code-fold: true
+#| code-summary: Load the observations and create the three ring-class indicators
+```
+
+**Book estimation.** In `E5_4_BrkRes.R` the authors fit the same model two ways. Both use the fixed mean $\beta_1+\beta_2 RC_{2ij}+\beta_3 RC_{3ij}+\beta_4 WD_{ij}$, where $WD$ is wood density and $RC_k$ indicates class $k$. Equation (5.12) gives tree $i$ a departure $u_{ik}$ for each class $k$. Equation (5.11) expresses those departures as a baseline and two differences, $(u_{i1},\,u_{i2}-u_{i1},\,u_{i3}-u_{i1})$. Both fits estimate a full covariance for the three random coefficients and a common residual variance.
+
+```{r ring-book}
+```
+
+**stLMM estimation.** The fixed formula uses the ring-class factor directly. Inside `iid()` we use numeric indicators. To give both fits the same prior on the three class effects, we specify the inverse-Wishart prior once in class coordinates (5 degrees of freedom, scale $100I_3$). If $A$ takes class effects to baseline and differences, the scale matrix in those coordinates is $A(100I_3)A^\mathsf{T}$. Both fits use a half-$t$ prior with 3 degrees of freedom and scale 10 MPa for the residual SD.
+
+```{r ring-stlmm}
+```
+
+**Comparison.** To read the second fit on the book’s class scale, add the baseline back to each difference. For example, if $v_1=u_1$ and $v_2=u_2-u_1$, the class 2 variance is $\operatorname{var}(v_1)+\operatorname{var}(v_2)+2\operatorname{cov}(v_1,v_2)$. We make this conversion for each posterior draw before summarizing the SDs and correlations. The stLMM columns give posterior means.
+
+```{r ring-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare both parameterizations on the ring-class scale
+```
+
+At a given density, the estimated difference between classes 3 and 1 is `r sprintf("%.1f", comparison[3, "lme classes"])` MPa under REML and `r sprintf("%.1f", comparison[3, "stLMM classes"])` MPa under stLMM. Both parameterizations put the largest between-tree SD in class 2. Only three tree–class combinations contain a second specimen, so there is little direct replication for separating the within-class residual variance from the tree variances.
+
+## Chapter 6. More about linear mixed-effects models
+
+### Growth after thinning
+
+#### Example 6.3 — Annual growth of trees nested in plots {#ex-6-3}
+
+The authors use 1,319 annual ring basal area measurements from 88 trees on 10 plots in `lmfor::afterthin` to study how growth varies with tree age and thinning treatment. Their model gives each plot and each tree within a plot a random intercept. With `nlme::varPower()`, the residual SD is $\sigma|\hat y_{ijk}|^\delta$, where $\hat y_{ijk}$ is fitted growth for that tree and year, including both random intercepts.
+
+stLMM can represent the nesting with `iid(Plot) + iid(Tree, by = Plot)`. As in [Example 4.11](#ex-4-11), stLMM cannot fit the authors’ residual model because the scale depends on the fitted mean.
+
+#### Example 6.5 — Calendar years shared across trees {#ex-6-5}
+
+In the same `lmfor::afterthin` data, many trees grew less in 1993 and more in 1994. The authors add a random intercept $d_k$ for calendar year $k$ to the model in [Example 6.3](#ex-6-3). Each year effect is shared by trees on all plots. They ultimately retain the tree and year effects and drop the plot intercept after estimating its variance near zero.
+
+The authors start with an unweighted `lme4::lmer()` fit, then repeatedly refit with weights $1/\tilde y_{ijk}^{1.6}$, where $\tilde y_{ijk}$ is fitted growth from the preceding fit. stLMM can represent the crossed effects, but it cannot scale residual variance by fitted growth. The unweighted fit supplies the initial weights for the analysis reported in the book.
+
+#### Web Example 6.6 — How much did thinning change annual growth? {#ex-6-6}
+
+**Question and data.** For a tree measured after thinning, how much did its observed ring basal area (RBA, mm²) exceed the growth expected without thinning? The authors use 1983–2005 from `lmfor::patti`. They fit the growth curve to all control observations and to measurements before 1987 on treated plots. This gives 846 tree-years for fitting and 1,176 treated tree-years for comparison. Every tree and calendar year in the comparison is represented in the fitting data. Run this example with `Rscript biometry-examples.R 6.6` and `lme4` installed. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r untreated-setup}
+#| code-fold: true
+#| code-summary: Select the fitting observations and construct the authors’ age spline
+```
+
+**Book estimation.** The response is $\log(\mathrm{RBA})$. A natural cubic spline describes the age trend, with knots at ages 22, 31 and 41, the 10th, 50th and 90th percentiles in the full 1983–2005 data. We divide the authors’ spline column by 1,000 for numerical scaling in both fits. The model has crossed random intercepts for tree and calendar year and constant residual SD $\sigma$ on the log scale. For a tree-year with fitted log growth $\hat\eta$, the authors estimate untreated growth by averaging $\exp(\hat\eta-\hat\sigma)$ and $\exp(\hat\eta+\hat\sigma)$. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r untreated-book}
+```
+
+**stLMM estimation.** The same model uses `iid(Tree) + iid(Year)`. We give the tree, year and residual SDs independent half-$t$ priors with 3 degrees of freedom and scale 1 on the log scale. At each posterior draw, the two recovered intercepts and fitted age curve give log growth $\eta$. The conditional mean on the original scale is $\exp(\eta+\sigma^2/2)$. The residual variance enters here because we are converting a Gaussian log response back to mm².
+
+```{r untreated-stlmm}
+```
+
+```{r untreated-prediction}
+#| code-fold: true
+#| code-summary: Recover the tree and year effects and back-transform each draw
+```
+
+**Comparison.** The table averages the treated tree-years from 1987 onward, with equal weight per observation. Excess is observed RBA minus expected untreated RBA, both in mm². For stLMM we calculate the treatment average within each draw, then report its posterior median and 95% credible interval. The interval describes uncertainty in the untreated mean for these measured trees.
+
+```{r untreated-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare observed growth, predicted untreated growth and their difference
+```
+
+Both fits show the largest excess growth after heavy thinning. The back-transformation accounts for little of the difference between methods here. At the book’s fitted residual SD of `r sprintf("%.3f", sigma(book))`, its two-point correction multiplies $\exp(\hat\eta)$ by `r sprintf("%.4f", cosh(sigma(book)))`. The exact lognormal factor is `r sprintf("%.4f", exp(sigma(book)^2 / 2))`.
+
+```{r fig-untreated-excess}
+#| fig-cap: "Treatment trends in observed minus predicted untreated ring basal area, following the right panel of Figure 6.7. Each curve is a loess smooth of the tree-year differences with span 0.5. The dotted line marks 1987, the first year held out for treated plots."
+#| fig-alt: "Both panels show similar growth departures before 1987 and larger positive departures for more heavily thinned plots in subsequent years."
+#| fig-width: 7
+#| fig-height: 3.8
+#| code-fold: true
+#| code-summary: Plot the treatment trends under both fits
+```
+
+## Chapter 8. Generalized linear and mixed-effects models
+
+### Fungi and mites on bark beetles {#fungi-on-bark-beetles}
+
+#### Example 8.2 — Do the odds of fungal presence vary with season and mite count? {#ex-8-2}
+
+**Question and data.** The authors use `lmfor::ips` to ask whether a bark beetle carries at least one fungal species. They record the collection season and the number of mites attached to each beetle. The book’s text gives 289 beetles. Its grouped counts and the dataset both give 298, and all 298 reproduce the printed coefficients. Run the example with `Rscript biometry-examples.R 8.2`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r beetles-setup}
+```
+
+**Book estimation.** Let $y_i=1$ if fungi were detected on beetle $i$ and $0$ otherwise. The authors fit $y_i\sim\mathrm{Bernoulli}(\mu_i)$ with
+
+$$
+\log\!\left(\frac{\mu_i}{1-\mu_i}\right)
+=\beta_1+\beta_2 S_i+\beta_3 F_i+\beta_4 m_i.
+$$
+
+Here $S_i$ and $F_i$ indicate spring and fall, $m_i$ counts mites, and summer is the reference season. Thus $\beta_1$ is the log odds for a summer beetle with no mites. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r beetles-book}
+```
+
+**stLMM estimation.** With one binary response per row, `family = "binomial"` fits the same logistic model. We use the default independent normal priors with mean 0 and SD 10 for the log-odds coefficients. The code prints their posterior medians.
+
+```{r beetles-stlmm}
+```
+
+The authors also pool beetles into the 11 observed combinations of season and mite count. Every beetle in a cell has the same modeled probability, so the success and failure counts give the same likelihood for $\beta$ up to a constant. In stLMM the response is the number of successes and `trials` names the column containing the total. With the same priors, the two layouts give the same posterior.
+
+```{r beetles-grouped}
+#| code-fold: true
+#| code-summary: Fit the grouped counts with glm and stLMM
+```
+
+**Comparison.** Exponentiating a slope gives an odds ratio. The season contrasts hold mite count fixed, and the mite contrast is for one additional mite within a season.
+
+```{r beetles-odds}
+#| results: asis
+#| code-fold: true
+#| code-summary: Calculate odds ratios from the fitted coefficients and posterior draws
+```
+
+Both fits put the odds of fungal presence much lower in spring and fall than in summer. The book estimates about 5% higher odds per additional mite. The stLMM estimate is similar, but its interval spans both lower and higher odds. Only 20 beetles carried any mites.
+
+The authors also express the mite contrast as a change in probability. For a summer beetle, going from zero mites to one increases the GLM estimate from 0.960 to 0.962, about 0.2 percentage points. In stLMM, `predict()` returns draws of the probability for each season and mite count.
+
+```{r beetles-probability}
+#| results: asis
+#| code-fold: true
+#| code-summary: Predict fungal presence for the beetles described in the book
+```
+
+#### Example 8.9 — Does mite presence vary by season? {#ex-8-9}
+
+**Question and data.** Here the response is whether a beetle carries any mites. The authors cross-tabulate mite presence and collection season for the 298 beetles in `lmfor::ips`. Run `Rscript biometry-examples.R 8.9`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r mites-setup}
+```
+
+**Book estimation.** The authors test whether mite presence and season are independent. Pearson’s test on the six cells and Rao’s score test for the interaction in a Poisson model both give $\chi^2=14.14$ on two degrees of freedom ($p=0.00085$). In the model with the interaction, the fitted cell counts equal the observed counts. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r mites-book}
+#| code-fold: true
+#| code-summary: Reproduce the Pearson and Poisson score tests
+```
+
+**stLMM conditional analysis.** stLMM cannot fit the authors’ Poisson model for all six cell counts directly. Conditional on the total $n_s$ sampled in season $s$, that model gives $Y_s\mid n_s\sim\mathrm{Binomial}(n_s,p_s)$, where $Y_s$ is the number of beetles carrying mites. This is the model we fit in stLMM. The seasonal odds ratios have the same interpretation in both models. We estimate the log odds separately for each season using the default independent normal priors with mean 0 and SD 10.
+
+```{r mites-stlmm}
+```
+
+**Comparison.** The observed percentages are also the fitted percentages from the authors’ model. The last two columns give a 95% credible interval for the percentage of beetles carrying mites in each season.
+
+```{r mites-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Summarize seasonal probabilities and the fall-to-spring odds ratio
+```
+
+The authors suggest comparing fall with spring. The fitted odds in fall were `r sprintf("%.1f", book_ratio)` times those in spring. The stLMM posterior median odds ratio is `r sprintf("%.1f", ratio_interval[2])` (95% credible interval `r sprintf("%.2f–%.2f", ratio_interval[1], ratio_interval[3])`). Summer had only one beetle with mites, so its estimated probability is particularly uncertain relative to its small observed value.
+
+### Spruce sapling counts
+
+#### Example 8.7 — Do spruce counts vary more than a Poisson model allows? {#ex-8-7}
+
+**Question and data.** The authors ask how the number of planted and naturally regenerated spruce saplings per plot varies with the mean height of deciduous trees (`hdecid`, cm). Each plot is from a different regeneration area. The text mentions 123 plots. The supplied `lmfor::plants2` data contain 114, which reproduce the printed fits. Run this example with `Rscript biometry-examples.R 8.7`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r sapling-count-setup}
+```
+
+**Book estimation.** The authors’ Poisson fit gives a Pearson statistic of 191.52 on 112 residual degrees of freedom. The ratio, 1.71, suggests more variation than the Poisson assumption $\operatorname{Var}(Y_i)=\mu_i$ allows. Their negative-binomial regression keeps the log link and estimates a size parameter $\theta$.
+
+$$
+\log\mu_i=\beta_1+\beta_2\,\mathrm{hdecid}_i,\qquad
+\operatorname{Var}(Y_i)=\mu_i+\frac{\mu_i^2}{\theta}.
+$$
+
+A smaller $\theta$ gives more variation at the same expected count. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r sapling-count-book}
+```
+
+**stLMM estimation.** Use `family = "negative_binomial"` and put a prior on `size` to estimate the book’s $\theta$. We use a Gamma prior with shape 2 and rate 0.2 (mean 10) and the default independent normal priors on the two log-mean coefficients.
+
+```{r sapling-count-stlmm}
+```
+
+**Comparison.** The 100 cm count ratio is $\exp(100\beta_2)$. We calculate it and the expected counts at 100 and 200 cm within each posterior draw. The last two columns bound equal-tailed 95% credible intervals.
+
+```{r sapling-count-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare the height effect, expected counts and negative-binomial size
+```
+
+Both fits put the expected count about 17% lower when deciduous trees are a metre taller. The credible interval for the ratio includes 1, so the data also allow little change or an increase. The size estimate is less precise than the mean count. At a height of 100 cm, the stLMM median conditional mean is `r sprintf("%.1f", median(mu100))` saplings per plot and the median conditional variance is `r sprintf("%.1f", median(mu100 + mu100^2 / draws$size))`.
+
+```{r fig-sapling-dispersion}
+#| fig-cap: "Following Figure 8.6, points summarize the observed plot counts in five deciduous-height groups. Each point is placed at its group’s mean height. Lines give stLMM posterior medians of the negative-binomial mean and variance at each height."
+#| fig-alt: "Observed mean and variance of spruce counts in five height groups, with fitted mean and variance curves. The fitted variance is higher than the fitted mean throughout the observed height range."
+#| fig-width: 6
+#| fig-height: 3.5
+#| code-fold: true
+#| code-summary: Compare the empirical and fitted count means and variances
+```
+
+**Fixed-size refit.** The authors also condition on $\theta=5.6665$, their rounded estimate from `glm.nb()`. Setting `size = 5.6665` makes the corresponding stLMM fit. Its coefficient uncertainty is conditional on that choice.
+
+```{r sapling-count-fixed}
+#| code-fold: true
+#| code-summary: Refit both models with size fixed and compare the height slopes
+```
+
+**Poisson and quasi-Poisson comparisons.** stLMM currently has no exact Poisson family. Its negative-binomial sampler uses Pólya–Gamma augmentation to give the regression coefficients a conditionally Gaussian update. The Poisson log link does not give that same update. A negative-binomial fit approximates Poisson counts when `size` is fixed large relative to the expected counts, so the variance-to-mean ratio $1+\mu_i/\theta$ stays close to 1. The authors’ quasi-Poisson fit specifies $\operatorname{Var}(Y_i)=\phi\mu_i$ without a full count likelihood for stLMM to fit.
+
+**Gaussian comparison.** The authors’ `gnls()` model makes the residual variance proportional to the fitted mean count. As in [Example 6.3](#ex-6-3), stLMM cannot use fitted values to scale Gaussian residuals.
+
+#### Example 8.13 — How much do spruce counts vary among stands? {#ex-8-13}
+
+**Question and data.** The authors use `lmfor::plants`, counts of planted and naturally regenerated spruce saplings on 1,926 plots in 123 stands. They ask how counts vary with the mean height of deciduous trees (`hdecid`, cm), soil preparation method (`prepar`), stoniness (`stones`) and wetness (`wet`). Each stand contributes 4 to 21 plots. With `glmmTMB` installed, run `Rscript biometry-examples.R 8.13`. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r stand-count-setup}
+```
+
+**Book estimation.** We follow the negative-binomial mixed model in the `negbin` column of Table 8.5. For plot $j$ in stand $i$, the expected count is $\mu_{ij}$ and $b_i$ is a stand intercept shared by its plots.
+
+$$
+\log \mu_{ij} = \mathbf{x}_{ij}^{\mathsf T}\boldsymbol\beta + b_i,
+\qquad b_i\sim N(0,\sigma_b^2),\qquad
+\operatorname{Var}(Y_{ij}\mid b_i)=\mu_{ij}+\frac{\mu_{ij}^2}{\theta}.
+$$
+
+The negative-binomial size $\theta$ controls variation among plots within a stand at the same covariate values. The stand SD $\sigma_b$ describes differences in log mean counts among stands. The authors also fit Poisson mixed models and use penalized quasi-likelihood. stLMM can fit their negative-binomial model directly. See [Example 8.7](#ex-8-7) for the Poisson and quasi-Poisson limitations. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r stand-count-book}
+```
+
+**stLMM estimation.** `iid(stand)` gives each stand a normal random intercept. We put a half-$t$ prior with 3 degrees of freedom and scale 1 on the stand SD, an exponential prior with mean 1 on `size`, and use the default independent normal priors on the regression coefficients.
+
+```{r stand-count-stlmm}
+#| warning: false
+```
+
+**Comparison.** The height slope and the contrasts for preparation, stoniness and wetness are on the log count scale. The last two columns give equal-tailed 95% credible intervals.
+
+```{r stand-count-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Compare the coefficients, stand SD and negative-binomial size
+```
+
+A stand one SD above the average log intercept has `r sprintf("%.1f", exp(book_sd))` times the expected count at the same covariate values under the book’s fit. The corresponding stLMM posterior median is `r sprintf("%.1f", median(exp(values$stand_SD)))`. For a plot with an expected count of one sapling, the conditional count variance is `r sprintf("%.1f", 1 + 1 / sigma(book))` under the book’s fit and `r sprintf("%.1f", median(1 + 1 / values$theta))` under stLMM. Both fits estimate fewer saplings on stony plots and for preparation methods 1–3 relative to method 0. All of the slope and contrast intervals include zero. The three preparation contrasts share a reference category of just nine plots in two stands.
+
+#### Example 8.14 — How many spruce saplings should we expect on a new plot? {#ex-8-14}
+
+**Question and data.** The authors consider a plot in stand 230 with `hdecid = 50`, preparation method 2, no stones and no wetness. How does the expected count change if we know which stand the plot belongs to? We use the negative-binomial fits from [Example 8.13](#ex-8-13) to reproduce the `negbin` row of Table 8.6. Run `Rscript biometry-examples.R 8.14`, or pass the result of `example_8_13()` to `example_8_14()` to reuse the fits. `r xfun::embed_file("biometry-examples.R", text = "Download the companion R script")`
+
+```{r stand-prediction-plot}
+```
+
+**Book prediction.** Write $\eta_0=\mathbf{x}_0^{\mathsf T}\boldsymbol\beta$ for this plot. For stand 230, the authors use $\exp(\eta_0+b_{230})$, with the stand intercept estimated from its observed plots. To average over stands, they integrate over $b\sim N(0,\sigma_b^2)$, giving $\exp(\eta_0+\sigma_b^2/2)$. Setting $b=0$ gives $\exp(\eta_0)$, the median of the stand means at these covariate values. [Authors’ chapter scripts](https://cs.uef.fi/~lamehtat/textbook.htm)
+
+```{r stand-prediction-book}
+```
+
+**stLMM prediction.** For stand 230, `predict()` uses the stand intercept from each posterior draw. For the across-stand mean, we combine the fixed effects and stand variance from that same draw. Preparation method 2 is the only nonzero indicator for this plot.
+
+```{r stand-prediction-stlmm}
+```
+
+**Comparison.** The last two columns give 95% credible intervals for the expected count. Predicting the count actually observed on one plot would also include negative-binomial sampling variation.
+
+```{r stand-prediction-comparison}
+#| results: asis
+#| code-fold: true
+#| code-summary: Summarize the three predictions in Table 8.6
+```
+
+Both fits put the expected count in stand 230 at more than twice the across-stand mean for the same plot conditions. Averaging over stands also gives a higher count than setting the stand effect to zero. On the log scale the stand effects are symmetric, but on the count scale a positive effect raises the mean more than an equally negative effect lowers it.
+
+## References
+
+::: {#refs}
+:::
